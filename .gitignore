@@ -1,0 +1,16 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+
+# PyInstaller output (build with build.cmd)
+build/
+dist/
+dist_new/
+*.spec
+
+# Recordings
+*.mp4
+*.wav
+*.npz

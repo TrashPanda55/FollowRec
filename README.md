@@ -1,0 +1,171 @@
+# FollowRec
+
+Records whichever monitor the mouse cursor is on. When the cursor stays on another monitor
+for 250 ms, the recording hard-cuts to it. Everything goes into one continuous 1920x1080,
+30 fps H.264 MP4. Screens with another aspect ratio are letterboxed, and the cursor is drawn
+into the video.
+
+The desktop app also polishes the video when you save it: it zooms in on clicks, smooths
+the cursor, adds click rings and shortcut-key badges, frames the screen on a gradient
+background, and can add your microphone and a webcam bubble. You can trim the start and end
+before saving.
+
+It needs no admin rights: a venv, pip packages, the ffmpeg binary that ships inside the
+`imageio-ffmpeg` package, and the WebView2 runtime that Windows 11 already has. Nothing is
+installed system-wide and nothing touches the registry.
+
+## Setup (once)
+
+Needs Windows 10 or 11 and Python 3.10 or later. In PowerShell, from this folder (adjust
+the path if Python is installed somewhere else):
+
+```powershell
+& "$env:LOCALAPPDATA\Programs\Python\Python310\python.exe" -m venv .venv
+```
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+```
+
+If the corporate proxy blocks PyPI, add `--proxy http://<proxy>:<port>` to the pip command.
+
+## Desktop app (FollowRec.exe)
+
+Build it once. This installs PyInstaller into the venv and needs no admin rights:
+
+```powershell
+cmd /c build.cmd
+```
+
+The result is `dist\FollowRec\FollowRec.exe`. Keep the whole `dist\FollowRec` folder
+together (about 290 MB, mostly OpenCV, ffmpeg and .NET interop). If the old exe is still
+open, build somewhere else first with `set DIST=dist_new` before `build.cmd`, then swap the
+folders after closing it. To run the app without building, use
+`.\.venv\Scripts\python.exe followrec_app.py`.
+
+### Recording
+
+- Press the red button or **Ctrl+Alt+R** (works while minimized) to start and stop. The
+  pill shows **Starting** while the mic and camera open, then **Recording** once frames are
+  actually being captured. The title bar shows `● REC 00:01:23` for the taskbar.
+- **Microphone**: on/off and device. A level meter moves while recording.
+- **Camera**: on/off and which corner the round bubble goes in.
+- **Recording**: lock to one monitor or follow the cursor, show the review screen after
+  recording, minimize the window when recording starts, and the output folder.
+
+### Effects (applied when the video is saved)
+
+| Effect | What it does |
+|---|---|
+| Auto zoom on clicks | Eases in (1.5x to 2.6x) just before each click and follows the cursor while zoomed. Clicks close together share one zoom. |
+| Smooth cursor | Removes jitter; the size slider scales it up to 2.5x. |
+| Hide idle cursor | Fades the cursor out after 2 seconds without movement. |
+| Click rings | A short amber pulse where you click. |
+| Shortcut keys | Key-cap badges such as `Ctrl + Z`. Only combinations with Ctrl, Alt or Win are shown; plain typing, Shift-only and the numpad are never logged. |
+| Background | Padding, rounded corners and a shadow on one of six gradients. |
+
+Effects can be changed on the review screen too, so one recording can be saved several ways.
+
+### Review and trim
+
+After you stop, the review screen plays the raw capture. Drag the handles on the timeline,
+or press **I** and **O** to set the start and end at the playhead. **Space** plays. The
+timeline shows which monitor was recorded and a tick for every click. **Save video**
+renders the polished MP4 (roughly twice real time on the test laptop); **Discard** throws
+the recording away after asking.
+
+Closing the window while recording or reviewing saves the whole recording first. Only one
+window runs at a time; launching it again brings the open window to the front.
+
+### Where data goes
+
+- Videos: `%USERPROFILE%\Videos\FollowRec\FollowRec_YYYY-MM-DD_HH-MM-SS.mp4` (changeable).
+- Raw sessions: `%USERPROFILE%\.followrec\sessions\`. Each holds the clean screen video, the
+  cursor and click log, and the mic and webcam files if used. The newest 10 are kept so you
+  can re-save; older ones are deleted automatically. Delete the folder at any time.
+- Settings: `%USERPROFILE%\.followrec\settings.json`.
+
+Nothing leaves the machine. The review player is served from `127.0.0.1` on a random port
+with a per-recording token.
+
+To re-render a session from the console:
+
+```powershell
+.\.venv\Scripts\python.exe polish.py "$env:USERPROFILE\.followrec\sessions\<name>" --start 2 --end 30
+```
+
+The exe is unsigned. If Defender SmartScreen or company policy blocks it, run the app from
+source with the command above.
+
+## Run from the console
+
+The original console recorder is unchanged. It writes the plain video directly, with no
+effects, review or audio.
+
+```powershell
+.\.venv\Scripts\python.exe followrec.py
+```
+
+Startup takes about 5 seconds while dxcam opens each display. Wait for the
+`Ready.` line, then press **Ctrl+Alt+R** to start recording and again to stop. You can start and stop several
+recordings in one session. **Ctrl+C** stops the current recording, saves it and quits.
+Press Ctrl+C a second time to force-quit.
+
+### Options
+
+These work for `followrec.py` and, where they make sense, for `FollowRec.exe`.
+
+| Option | Meaning |
+|---|---|
+| `--list` | Print the detected monitors and exit |
+| `--monitor-lock N` | Always record monitor N (numbers from `--list`, left to right) |
+| `--debounce-ms MS` | How long the cursor must stay on a new monitor before the cut (default 250) |
+| `--fps N` | Output frame rate (default 30) |
+| `--hotkey KEYS` | Start/stop hotkey, for example `ctrl+shift+f9` (default `ctrl+alt+r`) |
+| `--out-dir PATH` | Output folder |
+| `--duration SEC` | Start immediately, record SEC seconds, save, exit |
+| `--start-now` | Start recording immediately, then use the hotkey as usual |
+| `--backend auto\|dxcam\|mss` | Capture backend (default: dxcam, then mss) |
+| `--crf N`, `--preset P` | x264 quality and speed (console only; defaults 23, veryfast) |
+| `--no-cursor` | Don't draw the cursor (console only) |
+
+## How it works
+
+- The process is per-monitor DPI aware, so every coordinate is in physical pixels. A laptop
+  panel at 150% scaling shows its physical size: 1920x1200, not the logical 1280x800.
+- A background thread polls `GetCursorPos`. The cut happens only once the cursor has stayed
+  on the new monitor for the debounce time.
+- Capture uses dxcam (DXGI Desktop Duplication), falling back to mss (GDI). Frames are
+  written on a fixed 30 fps clock; late captures repeat the previous frame.
+- The app records a clean session (no cursor drawn) plus an event log: which monitor each
+  frame shows, the cursor position and shape, clicks, and modifier shortcuts. Saving reads
+  that back and renders every effect in `polish.py`. Rendering afterwards is what lets the
+  zoom start before a click instead of reacting to it.
+- The camera is a critically damped spring: zoom eases in 0.6 s before a click, holds, and
+  eases out; it never crosses a monitor cut.
+- The window is HTML (`ui/`) in pywebview, talking to Python through its JS bridge.
+
+## Tests
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest -q
+```
+
+`test_followrec.py` covers monitor lookup, gaps, the debounce timer, hotkey parsing and
+letterbox geometry. `test_polish.py` covers the camera plan (anticipation, clamping, dead
+zone, hard cuts), cursor smoothing and fading, badges, trimming, audio alignment and the
+rule that plain typing is never logged.
+
+## Known limits
+
+- Display changes are picked up within about 2 seconds, even mid-recording. Expect a short
+  freeze (about 1 s, filled with repeated frames) while capture restarts.
+- Protected content (DRM video, some secure windows) can appear black. That is a Windows
+  capture restriction.
+- Saving takes time proportional to the recording (about half its length).
+- `build_pyi.py` works around a Python 3.10.0 bug that crashes PyInstaller; it does nothing
+  on 3.10.1 or later.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

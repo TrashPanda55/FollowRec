@@ -1,0 +1,12 @@
+dxcam==0.3.0
+mss==10.2.0
+numpy==2.2.6
+opencv-python==5.1.0.95
+imageio-ffmpeg==0.8.2
+# desktop app: HTML window (WebView2), microphone, key-cap overlay
+pywebview==6.2.1
+sounddevice==0.5.6
+pillow==12.3.0
+# build.cmd also installs pyinstaller==6.22.3 for FollowRec.exe
+# tests only; pytest 9.2 crashes on Python 3.10.0
+pytest==8.4.2
