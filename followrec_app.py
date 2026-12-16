@@ -48,6 +48,26 @@ def resource(name: str) -> Path:
     return Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent)) / name
 
 
+def unblock_bundle(root: Path | None = None) -> int:
+    """Remove the "downloaded from the internet" mark (the Zone.Identifier stream) from the
+    app's own files. A zip extracted with Explorer passes the mark on to every file, and .NET
+    then refuses to load Python.Runtime.dll, so the window can never open. Returns how many
+    files were unblocked; only runs in the built app unless a folder is given."""
+    if root is None:
+        if not getattr(sys, "frozen", False):
+            return 0
+        root = Path(sys.executable).parent
+    count = 0
+    for dirpath, _, files in os.walk(root):
+        for name in files:
+            try:
+                os.remove(os.path.join(dirpath, name) + ":Zone.Identifier")
+                count += 1
+            except OSError:
+                pass  # no mark, or a file we can't change
+    return count
+
+
 # --------------------------------------------------------------------------------------
 # Settings
 # --------------------------------------------------------------------------------------
@@ -1186,6 +1206,7 @@ def main() -> int:
         error_box(f"Invalid options: {exc}\n\n{parser.format_usage()}")
         return 2
 
+    unblock_bundle()  # before pywebview loads .NET
     fr.set_dpi_awareness()  # before any window exists, so capture coordinates are physical
     fr._winmm.timeBeginPeriod(1)
     import webview

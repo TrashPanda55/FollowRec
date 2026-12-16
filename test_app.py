@@ -1,4 +1,6 @@
 """Tests for the app's settings rules, shortcut handling and automatic cursor size."""
+from pathlib import Path
+
 import pytest
 
 import followrec_app as app
@@ -48,3 +50,20 @@ def test_auto_cursor_size():
     assert polish.auto_cursor_size(96, 1.0) == 1.0
     assert polish.auto_cursor_size(8, 0.25) == 3.0
     assert polish.Effects().cursor_size == 0.0
+
+
+def test_unblock_bundle_removes_the_download_mark(tmp_path):
+    marked = tmp_path / "_internal" / "Python.Runtime.dll"
+    marked.parent.mkdir()
+    marked.write_bytes(b"dll")
+    clean = tmp_path / "FollowRec.exe"
+    clean.write_bytes(b"exe")
+    with open(str(marked) + ":Zone.Identifier", "w") as f:
+        f.write("[ZoneTransfer]\nZoneId=3\n")
+    assert app.unblock_bundle(tmp_path) == 1
+    assert not Path(str(marked) + ":Zone.Identifier").exists()
+    assert marked.read_bytes() == b"dll" and clean.read_bytes() == b"exe"
+
+
+def test_unblock_bundle_does_nothing_from_source():
+    assert app.unblock_bundle() == 0
