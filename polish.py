@@ -284,6 +284,27 @@ def badge_at(spans, i, fps):
     return None
 
 
+def native_size(ev: dict) -> tuple[int, int] | None:
+    """The recorded display's own size (even, for H.264) when every frame shows a display of
+    the same size, else None. Without a background the video is saved at this size."""
+    sizes = set()
+    for m in set(ev["frame_mon"]):
+        _, _, nw, nh = image_rect(ev["monitors"][m] if m >= 0 else None, tuple(ev["source"]))
+        sizes.add((int(round(nw)), int(round(nh))))
+    if len(sizes) != 1:
+        return None
+    w, h = sizes.pop()
+    return (w - w % 2, h - h % 2) if w >= 16 and h >= 16 else None
+
+
+def output_size(ev: dict, effects: "Effects") -> tuple[int, int]:
+    """1920x1080 with a background (or when displays of different sizes were recorded);
+    without one, just the recorded display at its own size."""
+    if not effects.background:
+        return native_size(ev) or (OUT_W, OUT_H)
+    return OUT_W, OUT_H
+
+
 def trim_frames(n: int, fps: int, start_s: float = 0.0, end_s: float | None = None) -> tuple[int, int]:
     f0 = min(max(0, round(start_s * fps)), max(0, n - 1))
     f1 = n if end_s is None else min(n, max(f0 + 1, round(end_s * fps)))
@@ -408,8 +429,10 @@ class Renderer:
         self.cv2, self.np = cv2, np
         self.ev, self.fx, self.sprites = events, effects, sprites
         self.source = tuple(events["source"])
+        self.W, self.H = output_size(events, effects)
+        self.k = min(self.W / OUT_W, self.H / OUT_H)  # overlay scale (webcam, shortcut badge)
         self.base = make_background(effects.background_style) if effects.background else \
-            np.zeros((OUT_H, OUT_W, 3), np.uint8)
+            np.zeros((self.H, self.W, 3), np.uint8)
         self._framed: dict[int, tuple] = {}
         self._corner = corner_alpha(RADIUS)
         self._scaled: dict[tuple, tuple] = {}
@@ -433,7 +456,7 @@ class Renderer:
             mask = cv2.GaussianBlur(mask, (0, 0), 26)
             framed = (self.base.astype(np.float32) * (1 - 0.5 * mask[:, :, None])).astype(np.uint8)
         else:
-            ww, wh, wx, wy, _ = fr.letterbox_geometry(int(nw), int(nh))
+            ww, wh, wx, wy, _ = fr.letterbox_geometry(int(nw), int(nh), self.W, self.H)
             framed = self.base
         self._framed[m] = ((wx, wy, ww, wh), framed)
         return self._framed[m]
@@ -455,24 +478,31 @@ class Renderer:
 
     def badge(self, label: str):
         if label not in self._badges:
-            self._badges[label] = render_badge(label)
+            color, alpha = render_badge(label)
+            if abs(self.k - 1) > 1e-3:
+                h, w = alpha.shape[:2]
+                size = (max(1, round(w * self.k)), max(1, round(h * self.k)))
+                color = self.cv2.resize(color, size, interpolation=self.cv2.INTER_AREA)
+                alpha = self.cv2.resize(alpha, size, interpolation=self.cv2.INTER_AREA)[:, :, None]
+            self._badges[label] = (color, alpha)
         return self._badges[label]
 
     def cam_layers(self):
         if self._cam is None:
             np = self.np
-            d = int(self.fx.webcam_size)
-            ring, spad = 5, 24
+            k = self.k
+            d = int(round(int(self.fx.webcam_size) * k))
+            ring, spad, drop = max(1, round(5 * k)), round(24 * k), round(8 * k)
             p = d + 2 * ring + 2 * spad
             shadow = np.zeros((p, p, 1), np.float32)
             disc = disc_alpha(d + 2 * ring)
-            shadow[spad + 8:spad + 8 + d + 2 * ring, spad:spad + d + 2 * ring] = disc
-            shadow = self.cv2.GaussianBlur(shadow, (0, 0), 12)[:, :, None] * 0.45
+            shadow[spad + drop:spad + drop + d + 2 * ring, spad:spad + d + 2 * ring] = disc
+            shadow = self.cv2.GaussianBlur(shadow, (0, 0), 12 * k)[:, :, None] * 0.45
             ring_a = np.zeros((p, p, 1), np.float32)
             ring_a[spad:spad + d + 2 * ring, spad:spad + d + 2 * ring] = disc
             # roi * keep + add darkens with the shadow and paints the white ring in one pass.
             keep = (1 - shadow) * (1 - ring_a)
-            self._cam = (d, p, spad + ring, keep, 255.0 * ring_a, disc_alpha(d))
+            self._cam = (d, p, spad + ring, keep, 255.0 * ring_a, disc_alpha(d), spad)
         return self._cam
 
     def compose(self, src, i: int, cam_plan, cursor, alpha, rings, badges, cam_frame):
@@ -551,12 +581,13 @@ class Renderer:
             blend(out, color, a, int(round(ox - hx)), int(round(oy - hy)), clip, inv)
 
         if cam_frame is not None:
-            d, p, off, keep, add, disc = self.cam_layers()
-            margin = 36
+            d, p, off, keep, add, disc, spad = self.cam_layers()
+            W, H = self.W, self.H
+            margin = round(36 * self.k)
             corner = self.fx.webcam_corner
-            bx = margin - 24 if "l" in corner else OUT_W - margin - p + 24
-            by = margin - 24 if "t" in corner else OUT_H - margin - p + 24
-            bx, by = max(0, min(bx, OUT_W - p)), max(0, min(by, OUT_H - p))
+            bx = margin - spad if "l" in corner else W - margin - p + spad
+            by = margin - spad if "t" in corner else H - margin - p + spad
+            bx, by = max(0, min(bx, W - p)), max(0, min(by, H - p))
             roi = out[by:by + p, bx:bx + p] * keep + add
             face = cv2.resize(cam_frame, (d, d), interpolation=cv2.INTER_AREA).astype(np.float32)
             sub = roi[off:off + d, off:off + d]
@@ -568,7 +599,8 @@ class Renderer:
             if b:
                 color, a = self.badge(b[0])
                 h, w = a.shape[:2]
-                blend(out, color, a * b[1], (OUT_W - w) // 2, OUT_H - 36 - h)
+                blend(out, color, a * b[1], (self.W - w) // 2, self.H - round(36 * self.k) - h,
+                      (0, 0, self.W, self.H))
         return out
 
 
@@ -667,6 +699,7 @@ def preview_plan(ev: dict, effects: Effects) -> dict:
         "badges": [{k: s[k] for k in ("start", "end", "label", "fade_in", "fade_out")}
                    for s in badge_track(ev["keys"], n, fps)],
         "webcam_ok": (cam_info or {}).get("ok") or [],
+        "native": list(native_size(ev) or (OUT_W, OUT_H)),
         "pad": PAD, "radius": RADIUS, "ring_s": RING_S, "auto_cursor_px": AUTO_CURSOR_PX,
     }
 
@@ -730,7 +763,7 @@ def render(session: Path, out_path: Path, effects: Effects, exe: str, start_s: f
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     tmp = out_path.with_name(out_path.stem + ".part.mp4")
-    writer = fr.FFmpegWriter(exe, tmp, fps, crf, preset, audio=audio)
+    writer = fr.FFmpegWriter(exe, tmp, fps, crf, preset, size=(renderer.W, renderer.H), audio=audio)
     done = 0
     ok = False
     try:

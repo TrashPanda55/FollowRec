@@ -325,6 +325,19 @@ output { color: var(--muted); min-width: 34px; text-align: right; font-size: 12p
 .save-to-label { color: var(--faint); }
 .save-to .path { color: var(--text); }
 
+/* ---------------------------------------------------------------- wide window */
+/* The window opens maximized: centre a 1120 px layout and put the settings in two columns. */
+#view-main { --gutter: max(14px, calc((100% - 1120px) / 2)); }
+#view-main > .hero, #view-main > .update { margin-inline: var(--gutter); }
+#view-main > .scroll, #view-main > .foot { padding-inline: var(--gutter); }
+@media (min-width: 900px) {
+  .cols { column-count: 2; column-gap: 18px; }
+  .cols > .group { break-inside: avoid; display: flow-root; }
+  .cols > .group:first-child { margin-top: 14px; }
+  #view-main > .foot { grid-template-columns: 1fr auto auto; align-items: center; }
+  #view-main > .foot .save-to { grid-column: auto; }
+}
+
 /* ---------------------------------------------------------------- review */
 #view-review { display: grid; grid-template-columns: minmax(0, 1fr) 320px; }
 .review-main { display: flex; flex-direction: column; min-width: 0; padding: 0 0 14px 6px; }
@@ -341,8 +354,8 @@ output { color: var(--muted); min-width: 34px; text-align: right; font-size: 12p
    padding (64 of 1920 px), corner radius (18 px) and shadow the saved video gets.
    --sw is the stage width; cq units resolve against .player, the size container. */
 .stage {
-  --sw: min(100cqw, 100cqh * 16 / 9);
-  box-sizing: border-box; width: var(--sw); height: calc(var(--sw) * 9 / 16);
+  --sw: min(100cqw, 100cqh * var(--ar, 1.777778));  /* --ar: output width / height */
+  box-sizing: border-box; width: var(--sw); height: calc(var(--sw) / var(--ar, 1.777778));
   display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center;
   background: #000; overflow: hidden;
   transition: background 200ms ease-out, padding 200ms ease-out;

@@ -254,3 +254,29 @@ def test_preview_sprites_are_png_data_urls():
     s = out["0"]
     assert s["img"].startswith("data:image/png;base64,") and s["inv"].startswith("data:image/png;base64,")
     assert (s["w"], s["h"], s["hx"], s["hy"]) == (3, 4, 1, 2)
+
+
+# ------------------------------------------------------------------ output size
+def size_ev(frame_mon, mons=MONS, source=SOURCE):
+    return {"frame_mon": frame_mon, "monitors": mons, "source": list(source)}
+
+
+def test_no_background_saves_at_the_display_size():
+    fx = polish.Effects(background=False)
+    assert polish.output_size(size_ev([1, 1, 1]), fx) == (1920, 1200)
+    assert polish.output_size(size_ev([0, 0]), fx) == (1920, 1080)
+
+
+def test_background_always_saves_1080p():
+    assert polish.output_size(size_ev([1, 1]), polish.Effects(background=True)) == (1920, 1080)
+
+
+def test_mixed_display_sizes_fall_back_to_1080p():
+    assert polish.native_size(size_ev([0, 1, 0])) is None
+    assert polish.output_size(size_ev([0, 1]), polish.Effects(background=False)) == (1920, 1080)
+
+
+def test_native_size_is_even_and_uses_the_source_for_unknown_monitors():
+    odd = dict(MON_B, nw=1365, nh=767)
+    assert polish.native_size(size_ev([0], mons=[odd])) == (1364, 766)
+    assert polish.native_size(size_ev([-1], mons=[], source=(2560, 1440))) == (2560, 1440)

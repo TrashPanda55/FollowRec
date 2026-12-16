@@ -482,7 +482,9 @@ function openReview(rv) {
 // shortcuts); this draws them over the video on a canvas in 1920x1080 output space, mirroring
 // polish.Renderer.compose. Settings that only change drawing redraw at once; the ones that
 // change a plan (zoom, smoothing, idle hide) fetch a new plan.
-const OUT_W = 1920, OUT_H = 1080;
+const FULL_W = 1920, FULL_H = 1080;
+// Output size: 1920x1080 with a background; without one, the recorded display's own size.
+let OUT_W = FULL_W, OUT_H = FULL_H;
 const canvas = $("#canvas");
 const ctx = canvas.getContext("2d");
 const camVideo = $("#cam-video");
@@ -520,7 +522,20 @@ async function loadPreview(withSprites) {
   drawPreview();
 }
 
+// Match the stage's shape and the drawing space to the size the export will have.
+function applyOutSize(fx) {
+  const [w, h] = fx.background || !pv.plan || !pv.plan.native ? [FULL_W, FULL_H] : pv.plan.native;
+  if (w === OUT_W && h === OUT_H) return;
+  OUT_W = w; OUT_H = h;
+  $("#stage").style.setProperty("--ar", String(w / h));
+  pv.bgCache.clear();
+  sizeCanvas();
+}
+const outScale = () => Math.min(OUT_W / FULL_W, OUT_H / FULL_H);  // webcam and badge size
+
 function closePreview() {
+  OUT_W = FULL_W; OUT_H = FULL_H;
+  $("#stage").style.removeProperty("--ar");
   pv.plan = null; pv.sprites = {}; pv.images = {}; pv.planKey = "";
   $("#stage").classList.remove("live");
   camVideo.pause(); camVideo.removeAttribute("src"); camVideo.load();
@@ -635,8 +650,11 @@ function drawBadge(g, text, alpha) {
   const countW = count ? g.measureText("×" + count).width + gap : 0;
   const w = Math.round(pad * 2 + widths.reduce((x, y) => x + y, 0) + (parts.length - 1) * (plusW + gap * 2) + countW);
   const h = pad * 2 + capH;
-  const x0 = Math.floor((OUT_W - w) / 2), y0 = OUT_H - 36 - h;
+  const k = outScale();
+  const bx = Math.floor((OUT_W - Math.round(w * k)) / 2), by = OUT_H - Math.round(36 * k) - Math.round(h * k);
+  const x0 = 0, y0 = 0;
   g.save();
+  g.translate(bx, by); g.scale(k, k);
   g.globalAlpha = alpha;
   g.fillStyle = "rgba(16,16,20,0.882)";
   roundRect(g, x0, y0, w, h, h / 2 - 4); g.fill();
@@ -663,15 +681,17 @@ function drawBadge(g, text, alpha) {
 }
 
 function drawWebcam(g, fx) {
-  const d = +fx.webcam_size, ring = 5, spad = 24, p = d + 2 * ring + 2 * spad, margin = 36;
+  const k = outScale();
+  const d = Math.round(+fx.webcam_size * k), ring = Math.max(1, Math.round(5 * k)), spad = Math.round(24 * k);
+  const p = d + 2 * ring + 2 * spad, margin = Math.round(36 * k);
   const corner = fx.webcam_corner;
-  let bx = corner.includes("l") ? margin - 24 : OUT_W - margin - p + 24;
-  let by = corner.includes("t") ? margin - 24 : OUT_H - margin - p + 24;
+  let bx = corner.includes("l") ? margin - spad : OUT_W - margin - p + spad;
+  let by = corner.includes("t") ? margin - spad : OUT_H - margin - p + spad;
   bx = Math.max(0, Math.min(bx, OUT_W - p)); by = Math.max(0, Math.min(by, OUT_H - p));
   const cx = bx + spad + ring + d / 2, cy = by + spad + ring + d / 2;
   const q = canvas.width / OUT_W;
   g.save();
-  g.shadowColor = "rgba(0,0,0,0.45)"; g.shadowBlur = 24 * q; g.shadowOffsetY = 8 * q;
+  g.shadowColor = "rgba(0,0,0,0.45)"; g.shadowBlur = 24 * k * q; g.shadowOffsetY = Math.round(8 * k) * q;
   g.fillStyle = "#fff";
   g.beginPath(); g.arc(cx, cy, d / 2 + ring, 0, Math.PI * 2); g.fill();
   g.restore();
@@ -693,6 +713,7 @@ function drawPreview(mediaTime) {
   if (video.readyState < 2) return;
   const fx = settings.effects;
   const framed = !!fx.background;
+  applyOutSize(fx);
   const i = frameIndex(mediaTime);
   const fps = p.fps;
   const m = p.frame_mon[i];

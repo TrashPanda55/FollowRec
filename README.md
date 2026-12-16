@@ -2,7 +2,7 @@
 
 Records whichever monitor the mouse cursor is on. When the cursor stays on another monitor
 for 250 ms, the recording hard-cuts to it. Everything goes into one continuous 1920x1080,
-30 fps H.264 MP4. Screens with another aspect ratio are letterboxed, and the cursor is drawn
+30 fps H.264 MP4 (or the display's own size with the background off). Screens with another aspect ratio are letterboxed, and the cursor is drawn
 into the video.
 
 The desktop app also polishes the video when you save it: it zooms in on clicks, smooths
@@ -73,7 +73,7 @@ folders after closing it. To run the app without building, use
 | Hide idle cursor | Fades the cursor out after 2 seconds without movement. |
 | Click rings | A short amber pulse where you click. |
 | Shortcut keys | Key-cap badges such as `Ctrl + Z`. Only combinations with Ctrl, Alt or Win are shown; plain typing, Shift-only and the numpad are never logged. |
-| Background | Padding, rounded corners and a shadow on one of six gradients. |
+| Background | Padding, rounded corners and a shadow on one of six gradients. Off saves just the recorded display at its own size (for example 1920x1200); if the recording covers displays of different sizes, it stays 1920x1080 with black bars. |
 
 Effects can be changed on the review screen too, so one recording can be saved several ways.
 The review player previews them live: zoom, cursor, click rings, shortcut keys, background

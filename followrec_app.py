@@ -40,8 +40,7 @@ from version import __version__  # noqa: E402
 
 APP = "FollowRec"
 DATA_DIR = Path(os.environ.get("USERPROFILE", str(Path.home()))) / ".followrec"
-MAIN_SIZE = (460, 800)
-REVIEW_SIZE = (1080, 760)
+RESTORED_SIZE = (1080, 760)
 
 
 def resource(name: str) -> Path:
@@ -467,13 +466,11 @@ class Controller:
             except Exception:
                 pass
 
-    def show_window(self, size=None) -> None:
+    def show_window(self) -> None:
+        """Bring the window back, maximized (it opens maximized too)."""
         if not self.window:
             return
         try:
-            self.window.restore()
-            if size and not fit_window(size):
-                self.window.resize(*size)
             self.window.show()
         except Exception:
             pass
@@ -632,7 +629,7 @@ class Controller:
                 review = False
         self.update_tray()
         if review:
-            self.show_window(REVIEW_SIZE)
+            self.show_window()
         else:
             self.start_render(sess, 0.0, None)
 
@@ -1005,7 +1002,7 @@ class Api:
         start = max(0.0, float(start))
         end = float(end)
         c.start_render(sess, start, None if end >= dur - 0.02 else end)
-        c.show_window(MAIN_SIZE)
+        c.show_window()
 
     def preview(self, with_sprites: bool = False) -> dict | None:
         """Effect plans for the session under review, so the player can draw the zoom, cursor,
@@ -1038,7 +1035,7 @@ class Api:
             c.server.media = {}
             c.state = "ready"
         c.toast("Recording discarded.")
-        c.show_window(MAIN_SIZE)
+        c.show_window()
 
     def cancel_render(self) -> None:
         self._c.render_cancel.set()
@@ -1148,31 +1145,13 @@ def initial_size(size):
     return min(size[0], int((r - l) / scale) - 16), min(size[1], int((b - t) / scale) - 16)
 
 
-def fit_window(size) -> bool:
-    """Resize our window to a logical size, shrunk to fit and moved inside its monitor's work
-    area. Done in physical pixels with SetWindowPos so DPI scaling cannot push it off screen."""
-    h = _own_window()
-    if not h:
-        return False
-    u32 = fr._user32
-    u32.MonitorFromWindow.restype = fr.wintypes.HMONITOR
-    (l, t, r, b), scale = _work_area(u32.MonitorFromWindow(h, 2))
-    w, hh = min(int(size[0] * scale), r - l), min(int(size[1] * scale), b - t)
-    rect = fr.wintypes.RECT()
-    u32.GetWindowRect(h, ctypes.byref(rect))
-    x = min(max(rect.left, l), r - w)
-    y = min(max(rect.top, t), b - hh)
-    u32.SetWindowPos(h, None, x, y, w, hh, 0x0014)  # SWP_NOZORDER | SWP_NOACTIVATE
-    return True
-
-
 def bring_to_front() -> None:
     pid = os.getpid()
     for h in _app_windows():
         owner = fr.wintypes.DWORD()
         fr._user32.GetWindowThreadProcessId(h, ctypes.byref(owner))
         if owner.value == pid:
-            fr._user32.ShowWindow(h, 9)  # SW_RESTORE
+            fr._user32.ShowWindow(h, 3)  # SW_SHOWMAXIMIZED
             fr._user32.SetForegroundWindow(h)
 
 
@@ -1184,7 +1163,7 @@ def already_running() -> bool:
     if ctypes.get_last_error() != 183:  # ERROR_ALREADY_EXISTS
         return False
     for h in _app_windows():
-        u32.ShowWindow(h, 9)
+        u32.ShowWindow(h, 3)  # SW_SHOWMAXIMIZED
         u32.SetForegroundWindow(h)
         break
     return True
@@ -1218,11 +1197,11 @@ def main() -> int:
     ctrl.shell.start()
     ctrl.engine.start()
 
-    width, height = initial_size(MAIN_SIZE)
+    width, height = initial_size(RESTORED_SIZE)  # the size it takes when un-maximized
     window = webview.create_window(
         APP, f"{server.base}/ui/index.html", js_api=Api(ctrl), width=width,
-        height=height, min_size=(420, 560), background_color="#151519", text_select=False)
-    window.events.shown += lambda: fit_window((width, height))
+        height=height, min_size=(420, 560), background_color="#151519", text_select=False,
+        maximized=True)
     ctrl.window = window
     window.events.closing += ctrl.on_closing
     threading.Thread(target=ctrl.startup_updates, daemon=True, name="update-start").start()
