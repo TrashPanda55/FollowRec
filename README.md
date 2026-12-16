@@ -185,15 +185,15 @@ These work for `followrec.py` and, where they make sense, for `FollowRec.exe`.
 
 ## Releasing
 
-1. Set `__version__` in `version.py` (for example `1.3.0`), commit and push.
+1. Set `__version__` in `version.py` (for example `1.4.0`), commit and push.
 2. Build (`build.cmd`), copy the `licenses` folder into `dist\FollowRec`, and zip the folder
-   as `FollowRec-v1.3.0-win64.zip` with `FollowRec\` at the top of the zip.
+   as `FollowRec-v1.4.0-win64.zip` with `FollowRec\` at the top of the zip.
 3. Write its checksum beside it, in `sha256sum` format:
    ```powershell
-   $h = (Get-FileHash FollowRec-v1.3.0-win64.zip -Algorithm SHA256).Hash.ToLower()
-   "$h  FollowRec-v1.3.0-win64.zip" | Set-Content -Encoding ascii FollowRec-v1.3.0-win64.zip.sha256
+   $h = (Get-FileHash FollowRec-v1.4.0-win64.zip -Algorithm SHA256).Hash.ToLower()
+   "$h  FollowRec-v1.4.0-win64.zip" | Set-Content -Encoding ascii FollowRec-v1.4.0-win64.zip.sha256
    ```
-4. Publish a GitHub release tagged `v1.3.0` (not a draft or prerelease) with both files.
+4. Publish a GitHub release tagged `v1.4.0` (not a draft or prerelease) with both files.
    Running copies offer it within a day.
 
 ## Tests
