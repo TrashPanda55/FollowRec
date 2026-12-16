@@ -9,7 +9,9 @@ const app = $("#app");
 
 let api = null;
 let settings = null;
-let hotkey = "Ctrl+Alt+R";
+let hotkeys = { start: "Ctrl+Alt+R", stop: "Ctrl+Alt+R", mute: "Ctrl+Alt+M" };
+let hotkeyErrors = {};
+let listening = null; // shortcut name being recorded
 let last = { state: "starting" };
 let reviewKey = null;
 let trim = { start: 0, end: 0, dur: 0 };
@@ -57,8 +59,13 @@ function renderSettings() {
   });
   const fx = settings.effects;
   $$("#zoom-level [data-zoom]").forEach(b => b.setAttribute("aria-checked", String(Math.abs(+b.dataset.zoom - fx.zoom) < 0.01)));
-  $("#cursor-size").value = fx.cursor_size;
-  $("#cursor-size-out").textContent = `${(+fx.cursor_size).toFixed(2).replace(/\.?0+$/, "")}×`;
+  const size = $("#cursor-size"), sv = String(+fx.cursor_size);
+  if (![...size.options].some(o => o.value === sv)) size.add(new Option(`${sv}×`, sv));
+  size.value = sv;
+  const cd = settings.countdown;
+  $("#cd-value").textContent = cd ? `${cd} s` : "Off";
+  $("#cd-down").disabled = cd <= 0;
+  $("#cd-up").disabled = cd >= 10;
   $$("#swatches .swatch").forEach(s => s.setAttribute("aria-checked", String(s.dataset.bg === fx.background_style)));
   $$(".corners [data-corner]").forEach(b => b.setAttribute("aria-checked", String(b.dataset.corner === fx.webcam_corner)));
   $("#mic-device").value = settings.mic_device;
@@ -66,7 +73,77 @@ function renderSettings() {
   $("#out-dir").textContent = settings.out_dir;
   $("#out-dir").title = settings.out_dir;
   renderBackground(fx);
+  renderHotkeys();
 }
+
+function renderHotkeys() {
+  $$("[data-hk-btn]").forEach(b => {
+    const name = b.dataset.hkBtn;
+    if (listening === name) return;
+    const label = hotkeys[name];
+    b.textContent = label || "Not set";
+    b.classList.toggle("empty", !label);
+    b.classList.remove("listening");
+    b.setAttribute("aria-label", `${$("#l-hk-" + name).textContent}: ${label || "not set"}. Click to change.`);
+    $("#e-hk-" + name).textContent = hotkeyErrors[name] || "";
+  });
+}
+
+// Shortcut recorder: click a keycap, press keys. Global shortcuts are paused meanwhile so
+// pressing the current combination doesn't start a recording.
+const CODE_KEYS = { Space: "space", Insert: "insert", Delete: "delete", Home: "home", End: "end",
+  PageUp: "pageup", PageDown: "pagedown", Pause: "pause", ScrollLock: "scrolllock", PrintScreen: "printscreen" };
+function keyName(e) {
+  if (/^Key[A-Z]$/.test(e.code)) return e.code.slice(3).toLowerCase();
+  if (/^Digit\d$/.test(e.code)) return e.code.slice(5);
+  if (/^F([1-9]|1\d|2[0-4])$/.test(e.code)) return e.code.toLowerCase();
+  return CODE_KEYS[e.code] || null;
+}
+function startListening(name) {
+  stopListening(false);
+  listening = name;
+  const b = $(`[data-hk-btn="${name}"]`);
+  b.classList.add("listening");
+  b.classList.remove("empty");
+  b.textContent = "Press keys…";
+  api.pause_hotkeys(true);
+}
+function stopListening(resume = true) {
+  if (!listening) return;
+  listening = null;
+  if (resume) api.pause_hotkeys(false);
+  renderHotkeys();
+}
+async function saveHotkey(name, spec) {
+  listening = null;
+  const res = await api.set_hotkey(name, spec);
+  if (res && res.ok) {
+    settings = res.settings;
+    hotkeys = res.hotkeys;
+    hotkeyErrors = res.hotkey_errors || {};
+  } else if (res) {
+    toast({ id: "hk" + Date.now(), kind: "error", text: res.error });
+  }
+  renderSettings();
+  $(`[data-hk-btn="${name}"]`).focus({ preventScroll: true });
+}
+document.addEventListener("keydown", e => {
+  if (!listening) return;
+  if (e.key === "Tab") { stopListening(); return; }
+  e.preventDefault();
+  e.stopPropagation();
+  const name = listening;
+  if (e.key === "Escape") { stopListening(); return; }
+  if ((e.key === "Backspace" || e.key === "Delete") && !e.ctrlKey && !e.altKey && !e.shiftKey) { saveHotkey(name, ""); return; }
+  const mods = [e.ctrlKey && "ctrl", e.altKey && "alt", e.shiftKey && "shift", e.metaKey && "win"].filter(Boolean);
+  const key = keyName(e);
+  const b = $(`[data-hk-btn="${name}"]`);
+  if (!key) { // a modifier on its own: show what's held so far
+    b.textContent = mods.length ? mods.map(m => m[0].toUpperCase() + m.slice(1)).join("+") + "+…" : "Press keys…";
+    return;
+  }
+  saveHotkey(name, [...mods, key].join("+"));
+}, true);
 
 // Show the chosen background where people look: the swatch preview and the review player.
 function renderBackground(fx) {
@@ -123,9 +200,14 @@ function wireSettings() {
   $$(".switch[data-key]").forEach(sw => sw.addEventListener("click", () => setSetting(sw.dataset.key, sw.getAttribute("aria-checked") !== "true")));
   $$("#zoom-level [data-zoom]").forEach(b => b.addEventListener("click", () => setSetting("effects.zoom", +b.dataset.zoom)));
   $$(".corners [data-corner]").forEach(b => b.addEventListener("click", () => setSetting("effects.webcam_corner", b.dataset.corner)));
-  const size = $("#cursor-size");
-  size.addEventListener("input", () => { $("#cursor-size-out").textContent = `${(+size.value).toFixed(2).replace(/\.?0+$/, "")}×`; });
-  size.addEventListener("change", () => setSetting("effects.cursor_size", +size.value));
+  $("#cursor-size").addEventListener("change", e => setSetting("effects.cursor_size", +e.target.value));
+  $("#cd-down").addEventListener("click", () => setSetting("countdown", Math.max(0, settings.countdown - 1)));
+  $("#cd-up").addEventListener("click", () => setSetting("countdown", Math.min(10, settings.countdown + 1)));
+  $$("[data-hk-btn]").forEach(b => {
+    b.addEventListener("click", () => (listening === b.dataset.hkBtn ? stopListening() : startListening(b.dataset.hkBtn)));
+    b.addEventListener("blur", () => { if (listening === b.dataset.hkBtn) stopListening(); });
+  });
+  $("#mute").addEventListener("click", () => api.toggle_mute());
   $("#mic-device").addEventListener("change", e => setSetting("mic_device", e.target.value));
   $("#monitor").addEventListener("change", e => setSetting("monitor", e.target.value));
   $("#change-folder").addEventListener("click", async () => {
@@ -163,14 +245,25 @@ function render(s) {
   const view = s.state === "review" && s.review ? "review" : "main";
   if (app.dataset.view !== view) switchView(view, s);
   buildMonitors(s.monitors || []);
+  if (s.hotkeys && JSON.stringify([s.hotkeys, s.hotkey_errors]) !== JSON.stringify([hotkeys, hotkeyErrors])) {
+    hotkeys = s.hotkeys;
+    hotkeyErrors = s.hotkey_errors || {};
+    renderHotkeys();
+  }
 
   const rec = $("#rec"), title = $("#hero-title"), sub = $("#hero-sub");
-  const pill = { starting: "Starting", ready: "Ready", arming: "Starting", recording: "Recording",
+  const pill = { starting: "Starting", ready: "Ready", countdown: "Get ready", arming: "Starting", recording: "Recording",
     saving: "Saving", review: "Review", rendering: "Saving video", fatal: "Can't record" }[s.state] || s.state;
   $("#pill-text").textContent = s.closing ? "Closing" : pill;
-  rec.disabled = !["ready", "recording"].includes(s.state);
-  rec.setAttribute("aria-label", s.state === "recording" ? "Stop recording" : "Start recording");
+  rec.disabled = !["ready", "recording", "countdown"].includes(s.state);
+  rec.setAttribute("aria-label", s.state === "recording" ? "Stop recording" : s.state === "countdown" ? "Cancel countdown" : "Start recording");
   $("#meter").hidden = true;
+  const mute = $("#mute");
+  mute.hidden = !(settings && settings.mic && ["countdown", "arming", "recording"].includes(s.state));
+  mute.setAttribute("aria-pressed", String(!!s.muted));
+  mute.setAttribute("aria-label", s.muted ? "Unmute microphone" : "Mute microphone");
+  $("#mute use").setAttribute("href", s.muted ? "#i-mic-off" : "#i-mic");
+  mute.title = (s.muted ? "Unmute" : "Mute") + (hotkeys.mute ? ` (${hotkeys.mute})` : "");
   $("#progress").hidden = true;
   title.classList.remove("fatal-text");
 
@@ -182,9 +275,13 @@ function render(s) {
     case "ready": {
       title.textContent = "Start recording";
       const where = settings && settings.monitor ? "on one monitor" : "follows your cursor";
-      sub.innerHTML = s.hotkey_error ? "Click the button to start" : `${kbd(hotkey)} from anywhere, ${where}`;
+      sub.innerHTML = hotkeys.start && !hotkeyErrors.start ? `${kbd(hotkeys.start)} from anywhere, ${where}` : `Click the button to start, ${where}`;
       break;
     }
+    case "countdown":
+      title.textContent = `Starting in ${s.countdown || 1}`;
+      sub.innerHTML = hotkeys.stop ? `${kbd(hotkeys.stop)} or the button cancels` : "The button cancels";
+      break;
     case "arming":
       title.textContent = "Starting…";
       sub.textContent = "Opening capture" + (settings && (settings.mic || settings.webcam) ? ", microphone and camera" : "");
@@ -196,10 +293,12 @@ function render(s) {
       if (st.dropped) bits.push(`${st.dropped} frames repeated`);
       if (st.webcam === "starting") bits.push("camera starting");
       if (st.webcam === "error") bits.push("camera unavailable");
-      sub.innerHTML = `${bits.join(" · ")} · ${kbd(hotkey)} stops`;
+      if (s.muted) bits.push("mic muted");
+      sub.innerHTML = bits.join(" · ") + (hotkeys.stop ? ` · ${kbd(hotkeys.stop)} stops` : "");
       if (st.mic_level != null) {
         $("#meter").hidden = false;
-        $("#meter-fill").style.transform = `scaleX(${Math.min(1, Math.sqrt(st.mic_level) * 1.2).toFixed(3)})`;
+        $("#meter").classList.toggle("muted", !!s.muted);
+        $("#meter-fill").style.transform = `scaleX(${s.muted ? 0 : Math.min(1, Math.sqrt(st.mic_level) * 1.2).toFixed(3)})`;
       }
       break;
     }
@@ -415,22 +514,22 @@ async function boot(bridge) {
   wireSettings();
   const init = await api.init();
   settings = init.settings;
-  hotkey = init.hotkey;
+  hotkeys = init.hotkeys;
+  hotkeyErrors = init.hotkey_errors || {};
   buildSwatches(init.backgrounds);
   buildMics(init.mics);
   renderSettings();
-  if (init.hotkey_error) {
-    toast({ id: "hk", kind: "warn", text: `The ${init.hotkey} shortcut is taken by another app. Use the button instead.` });
+  if (hotkeyErrors.start) {
+    toast({ id: "hk", kind: "warn", text: `The ${hotkeys.start} shortcut is taken by another app. Pick another under Shortcuts, or use the button.` });
   }
   const loop = async () => {
     try {
       const s = await api.poll();
-      s.hotkey_error = init.hotkey_error;
       render(s);
     } catch (err) {
       console.error(err);
     }
-    const fast = ["recording", "rendering", "arming", "saving"].includes(last.state);
+    const fast = ["recording", "rendering", "arming", "saving", "countdown"].includes(last.state);
     setTimeout(loop, fast ? 200 : 400);
   };
   loop();
@@ -445,22 +544,27 @@ if (mockState) setTimeout(() => { if (!api) boot(makeMock(mockState)); }, 200);
 
 function makeMock(state) {
   const s = {
-    effects: { auto_zoom: true, zoom: 1.8, smooth_cursor: true, cursor_size: 1.5, click_rings: true,
+    effects: { auto_zoom: true, zoom: 1.8, smooth_cursor: true, cursor_size: 0, click_rings: true,
       hide_idle_cursor: true, background: true, background_style: "indigo", show_keys: true, webcam_corner: "br", webcam_size: 260 },
     mic: true, mic_device: "", webcam: false, webcam_index: 0, review: true, minimize: false, monitor: "",
     out_dir: "C:\\Users\\you\\Videos\\FollowRec",
+    key_start: "ctrl+alt+r", key_stop: "ctrl+alt+r", key_mute: "ctrl+alt+m", countdown: 3, open_after_save: false, tray_icon: true,
   };
+  const hk = { start: "Ctrl+Alt+R", stop: "Ctrl+Alt+R", mute: "Ctrl+Alt+M" };
+  const label = spec => spec.split("+").map(p => p.length === 1 || /^f\d/.test(p) ? p.toUpperCase() : p[0].toUpperCase() + p.slice(1)).join("+");
   const t0 = Date.now();
   const set = (obj, path, v) => { const k = path.split("."); let o = obj; while (k.length > 1) o = o[k.shift()]; o[k[0]] = v; };
   return {
-    init: async () => ({ settings: s, hotkey: "Ctrl+Alt+R", hotkey_error: "", mics: ["Microphone Array (Intel® Smart Sound Technology for Digital Microphones)"],
+    init: async () => ({ settings: s, hotkeys: hk, hotkey_errors: {}, mics: ["Microphone Array (Intel® Smart Sound Technology for Digital Microphones)"],
       backgrounds: { indigo: ["#1e1b4b", "#6d28d9"], ocean: ["#082f49", "#0e7490"], forest: ["#052e16", "#4d7c0f"], ember: ["#450a0a", "#c2410c"], graphite: ["#0a0a0a", "#3f3f46"], paper: ["#f4f4f5", "#d4d4d8"] }, last: "" }),
-    poll: async () => ({ state, monitors: [{ device: "a", label: "Monitor 1", size: "1920×1080" }, { device: "b", label: "Monitor 2 (main)", size: "1920×1200" }],
+    poll: async () => ({ state, countdown: 3 - (Math.floor((Date.now() - t0) / 1000) % 3), muted: false, hotkeys: hk, hotkey_errors: {}, monitors: [{ device: "a", label: "Monitor 1", size: "1920×1080" }, { device: "b", label: "Monitor 2 (main)", size: "1920×1200" }],
       status: { elapsed: (Date.now() - t0) / 1000 + 83, monitor_index: 2, dropped: 0, mic_level: 0.1 + Math.random() * 0.2, webcam: null },
       render: { progress: ((Date.now() - t0) / 30000) % 1, eta: 24, file: "FollowRec_2026-12-16_09-12-44.mp4" },
       review: { url: "", duration: 42.3, fps: 30, clicks: [3.2, 8.9, 9.4, 21.0, 33.3], monitors: [{ start: 0, end: 14, label: "#2" }, { start: 14, end: 30, label: "#1" }, { start: 30, end: 42.3, label: "#2" }] },
       toasts: [], last: "FollowRec_2026-12-16_08-40-02.mp4", fatal: "" }),
     set: async (k, v) => { set(s, k, v); return { ok: true, settings: s }; },
+    set_hotkey: async (n, spec) => { s["key_" + n] = spec; hk[n] = spec ? label(spec) : ""; return { ok: true, settings: s, hotkeys: hk, hotkey_errors: {} }; },
+    pause_hotkeys: async () => {}, toggle_mute: async () => {},
     toggle: async () => {}, export: async () => {}, discard: async () => {}, cancel_render: async () => {},
     open_folder: async () => {}, play_last: async () => {}, show_last: async () => {}, choose_folder: async () => ({ settings: s }),
   };

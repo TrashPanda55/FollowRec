@@ -24,6 +24,12 @@
   <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z"/></symbol>
   <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8.5 5.5v13M15.5 5.5v13"/></symbol>
   <symbol id="i-x" viewBox="0 0 24 24"><path d="m6.5 6.5 11 11M17.5 6.5l-11 11"/></symbol>
+  <symbol id="i-mic-off" viewBox="0 0 24 24"><path d="M9 9V6a3 3 0 0 1 6 0v5M15 13.5A3 3 0 0 1 9.4 12.8M5.5 11a6.5 6.5 0 0 0 10.7 5M18.5 11a6.5 6.5 0 0 1-.5 2.5M12 17.5V21M8.5 21h7M3.5 3.5l17 17"/></symbol>
+  <symbol id="i-timer" viewBox="0 0 24 24"><circle cx="12" cy="13.5" r="7.5"/><path d="M12 9.5v4l2.5 2M9.5 2.5h5"/></symbol>
+  <symbol id="i-tray" viewBox="0 0 24 24"><path d="M3 15.5h4.5l1.5 2.5h6l1.5-2.5H21"/><path d="M5 6.5h14l2 9v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-3z"/><circle cx="12" cy="10.5" r="2" /></symbol>
+  <symbol id="i-open" viewBox="0 0 24 24"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5h3.6l2 2.2h7.4A2.5 2.5 0 0 1 21 9.7v1.3M3 7.5v10A2.5 2.5 0 0 0 5.5 20h11l3.5-7.5H7l-4 7"/></symbol>
+  <symbol id="i-start" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="3.5"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><rect x="9" y="9" width="6" height="6" rx="1"/></symbol>
   <symbol id="i-export" viewBox="0 0 24 24"><path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M5 19.5h14"/></symbol>
 </svg>
 
@@ -44,6 +50,7 @@
         <div class="hero-sub" id="hero-sub">Finding your monitors</div>
         <div class="meter" id="meter" hidden><span id="meter-fill"></span></div>
       </div>
+      <button class="icon-btn mute-btn" id="mute" type="button" aria-pressed="false" aria-label="Mute microphone" hidden><svg class="ico"><use href="#i-mic"/></svg></button>
       <div class="progress" id="progress" hidden>
         <div class="bar"><span id="bar-fill"></span></div>
         <button class="btn small ghost" id="cancel-render" type="button">Cancel</button>
@@ -102,13 +109,16 @@
           </div>
           <div class="row">
             <svg class="ico"><use href="#i-size"/></svg>
-            <div class="row-text"><label class="row-label" for="cursor-size">Cursor size</label><span class="row-desc">Draws the pointer bigger in the saved video, so viewers can find it on a small screen</span></div>
-            <output id="cursor-size-out" for="cursor-size" class="num">1.5×</output>
-          </div>
-          <div class="row-sub">
-            <span class="slider-end" aria-hidden="true">1×</span>
-            <input type="range" id="cursor-size" min="1" max="2.5" step="0.25" data-key="effects.cursor_size">
-            <span class="slider-end" aria-hidden="true">2.5×</span>
+            <div class="row-text"><label class="row-label" for="cursor-size">Cursor size</label><span class="row-desc">Pointer size in the saved video. Automatic keeps it easy to see on any monitor</span></div>
+            <select id="cursor-size" class="select compact">
+              <option value="0">Automatic</option>
+              <option value="1">Default (as on screen)</option>
+              <option value="1.25">1.25×</option>
+              <option value="1.5">1.5×</option>
+              <option value="1.75">1.75×</option>
+              <option value="2">2×</option>
+              <option value="2.5">2.5×</option>
+            </select>
           </div>
           <div class="row">
             <svg class="ico"><use href="#i-eye"/></svg>
@@ -151,10 +161,51 @@
             <button class="switch" role="switch" aria-checked="true" aria-labelledby="l-review" data-key="review"></button>
           </div>
           <div class="row">
+            <svg class="ico"><use href="#i-timer"/></svg>
+            <div class="row-text"><span class="row-label" id="l-countdown">Countdown</span><span class="row-desc">Seconds on screen before recording starts</span></div>
+            <div class="stepper" role="group" aria-labelledby="l-countdown">
+              <button type="button" class="step" id="cd-down" aria-label="Fewer seconds">−</button>
+              <output id="cd-value" class="num" aria-live="polite">3 s</output>
+              <button type="button" class="step" id="cd-up" aria-label="More seconds">+</button>
+            </div>
+          </div>
+          <div class="row">
             <svg class="ico"><use href="#i-min"/></svg>
             <div class="row-text"><span class="row-label" id="l-min">Minimize while recording</span></div>
             <button class="switch" role="switch" aria-checked="false" aria-labelledby="l-min" data-key="minimize"></button>
           </div>
+          <div class="row">
+            <svg class="ico"><use href="#i-tray"/></svg>
+            <div class="row-text"><span class="row-label" id="l-tray">Tray icon while recording</span><span class="row-desc">A red dot by the clock; click it to stop, right-click for more</span></div>
+            <button class="switch" role="switch" aria-checked="true" aria-labelledby="l-tray" data-key="tray_icon"></button>
+          </div>
+          <div class="row">
+            <svg class="ico"><use href="#i-open"/></svg>
+            <div class="row-text"><span class="row-label" id="l-open">Open folder when saved</span><span class="row-desc">Shows the new video in File Explorer</span></div>
+            <button class="switch" role="switch" aria-checked="false" aria-labelledby="l-open" data-key="open_after_save"></button>
+          </div>
+        </div>
+      </section>
+
+      <section class="group" aria-labelledby="h-keys">
+        <h2 id="h-keys">Shortcuts</h2>
+        <div class="card" id="shortcuts">
+          <div class="row" data-hk="start">
+            <svg class="ico"><use href="#i-start"/></svg>
+            <div class="row-text"><span class="row-label" id="l-hk-start">Start recording</span><span class="row-desc hk-err" id="e-hk-start"></span></div>
+            <button type="button" class="keycap" aria-describedby="l-hk-start e-hk-start" data-hk-btn="start"></button>
+          </div>
+          <div class="row" data-hk="stop">
+            <svg class="ico"><use href="#i-stop"/></svg>
+            <div class="row-text"><span class="row-label" id="l-hk-stop">Stop recording</span><span class="row-desc hk-err" id="e-hk-stop"></span></div>
+            <button type="button" class="keycap" aria-describedby="l-hk-stop e-hk-stop" data-hk-btn="stop"></button>
+          </div>
+          <div class="row" data-hk="mute">
+            <svg class="ico"><use href="#i-mic-off"/></svg>
+            <div class="row-text"><span class="row-label" id="l-hk-mute">Mute microphone</span><span class="row-desc hk-err" id="e-hk-mute"></span></div>
+            <button type="button" class="keycap" aria-describedby="l-hk-mute e-hk-mute" data-hk-btn="mute"></button>
+          </div>
+          <p class="card-hint">Click a shortcut, then press the new keys. Use the same keys for start and stop to toggle. <kbd>Esc</kbd> cancels, <kbd>Backspace</kbd> clears.</p>
         </div>
       </section>
     </div>

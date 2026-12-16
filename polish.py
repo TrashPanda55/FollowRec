@@ -52,6 +52,15 @@ BADGE_S = 1.5         # how long a shortcut stays on screen
 PAD = 64              # background padding around the screen, output pixels
 RADIUS = 18           # rounded corner radius, output pixels
 RING_BGR = (36, 191, 251)  # amber, readable on light and dark screens
+AUTO_CURSOR_PX = 48   # automatic cursor size: sprite height in output pixels before zoom
+
+
+def auto_cursor_size(sprite_h: int, base_unit: float) -> float:
+    """Multiplier that draws a sprite_h-pixel cursor AUTO_CURSOR_PX tall in the output, so the
+    pointer reads the same on a 1080p monitor and a 4K one. Never smaller than on screen."""
+    if sprite_h <= 0 or base_unit <= 0:
+        return 1.0
+    return min(3.0, max(1.0, AUTO_CURSOR_PX / (sprite_h * base_unit)))
 
 
 @dataclass
@@ -59,7 +68,7 @@ class Effects:
     auto_zoom: bool = True
     zoom: float = 1.8
     smooth_cursor: bool = True
-    cursor_size: float = 1.5
+    cursor_size: float = 0.0  # 0 = automatic, else a multiple of the on-screen size
     click_rings: bool = True
     hide_idle_cursor: bool = True
     background: bool = True
@@ -530,7 +539,11 @@ class Renderer:
                 dtp = (i - f) / self.ev["fps"]
                 if 0 <= dtp < 0.3:
                     press = min(press, 0.82 + 0.18 * (dtp / 0.3) if dtp > 0.08 else 0.82)
-            scale = unit * self.fx.cursor_size * press
+            size = self.fx.cursor_size
+            if size <= 0:
+                sprite = self.sprites.get(c[2]) or self.sprites[0]
+                size = auto_cursor_size(sprite[1].shape[0], unit / math.sqrt(z))
+            scale = unit * size * press
             color, a, inv, hx, hy = self.sprite(c[2], scale)
             ox, oy = to_out(c[0], c[1])
             if alpha[i] < 0.999:

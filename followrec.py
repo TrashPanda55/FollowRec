@@ -155,7 +155,7 @@ def parse_hotkey(spec: str) -> tuple[int, int]:
     else:
         raise ValueError(f"unknown key {key!r}")
     if mods == 0 and not key.startswith("f"):
-        raise ValueError("a letter or digit hotkey needs at least one modifier")
+        raise ValueError("add Ctrl, Alt, Shift or Win to a letter, digit or key like Space")
     return mods, vk
 
 

@@ -33,6 +33,7 @@ if sys.stderr is None:
 import followrec as fr  # noqa: E402
 import polish  # noqa: E402
 import session  # noqa: E402
+import shell_ui  # noqa: E402
 
 APP = "FollowRec"
 DATA_DIR = Path(os.environ.get("USERPROFILE", str(Path.home()))) / ".followrec"
@@ -59,7 +60,47 @@ DEFAULTS = {
     "minimize": False,
     "monitor": "",  # "" follows the cursor, else a device name such as \\.\DISPLAY1
     "out_dir": str(fr.DEFAULT_OUT_DIR),
+    "key_start": "ctrl+alt+r",  # start and stop on the same keys makes one toggle
+    "key_stop": "ctrl+alt+r",
+    "key_mute": "ctrl+alt+m",
+    "countdown": 3,  # seconds shown on screen before recording starts; 0 = none
+    "open_after_save": False,
+    "tray_icon": True,
 }
+
+HOTKEY_NAMES = ("start", "stop", "mute")
+HOTKEY_TITLES = {"start": "Start recording", "stop": "Stop recording", "mute": "Mute microphone"}
+_MOD_ORDER = ("ctrl", "alt", "shift", "win")
+_KEY_LABELS = {"pageup": "PgUp", "pagedown": "PgDn", "printscreen": "PrtSc", "scrolllock": "ScrLk",
+               "delete": "Del", "insert": "Ins"}
+
+
+def normalize_hotkey(spec: str) -> str:
+    """'Alt + Ctrl+R' -> 'ctrl+alt+r'; '' stays '' (no shortcut). Raises ValueError."""
+    spec = (spec or "").strip().lower()
+    if not spec:
+        return ""
+    fr.parse_hotkey(spec)
+    parts = [p.strip() for p in spec.split("+") if p.strip()]
+    alias = {"control": "ctrl", "windows": "win"}
+    mods = {alias.get(p, p) for p in parts[:-1]}
+    return "+".join([m for m in _MOD_ORDER if m in mods] + [parts[-1]])
+
+
+def hotkey_label(spec: str) -> str:
+    """'ctrl+alt+f9' -> 'Ctrl+Alt+F9'."""
+    out = []
+    for p in (spec or "").split("+"):
+        p = p.strip().lower()
+        if not p:
+            continue
+        if p in _KEY_LABELS:
+            out.append(_KEY_LABELS[p])
+        elif len(p) == 1 or (p[0] == "f" and p[1:].isdigit()):
+            out.append(p.upper())
+        else:
+            out.append(p.capitalize())
+    return "+".join(out)
 
 
 class Settings:
@@ -95,7 +136,7 @@ class Settings:
             if name == "zoom":
                 value = min(3.0, max(1.2, value))
             elif name == "cursor_size":
-                value = min(3.0, max(0.75, value))
+                value = 0.0 if value <= 0 else min(3.0, max(0.75, value))  # 0 = automatic
             elif name == "background_style" and value not in polish.BACKGROUNDS:
                 raise ValueError("unknown background")
             elif name == "webcam_corner" and value not in ("tl", "tr", "bl", "br"):
@@ -104,7 +145,12 @@ class Settings:
         else:
             if key not in DEFAULTS or key == "effects":
                 raise ValueError(f"unknown setting {key}")
-            self.data[key] = coerce(value, DEFAULTS[key])
+            value = coerce(value, DEFAULTS[key])
+            if key == "countdown":
+                value = min(10, max(0, value))
+            elif key.startswith("key_"):
+                value = normalize_hotkey(value)
+            self.data[key] = value
         self.save()
 
 
@@ -206,6 +252,82 @@ class MediaHandler(BaseHTTPRequestHandler):
 
 
 # --------------------------------------------------------------------------------------
+# Global shortcuts
+# --------------------------------------------------------------------------------------
+
+class Hotkeys(threading.Thread):
+    """RegisterHotKey on one thread with a message loop. apply() swaps the whole set of
+    shortcuts at once and reports which ones Windows refused."""
+
+    WM_HOTKEY, WM_APPLY, WM_QUIT = 0x0312, 0x8001, 0x0012
+
+    def __init__(self):
+        super().__init__(daemon=True)
+        self.ready = threading.Event()
+        self._tid = 0
+        self._pending: list = []
+        self._actions: dict[int, object] = {}
+        self._errors: dict[str, str] = {}
+        self._done = threading.Event()
+        self._lock = threading.Lock()
+
+    def run(self) -> None:
+        u32 = fr._user32
+        self._tid = fr._kernel32.GetCurrentThreadId()
+        msg = fr.wintypes.MSG()
+        u32.PeekMessageW(ctypes.byref(msg), None, 0, 0, 0)  # create this thread's queue
+        self.ready.set()
+        try:
+            while u32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+                if msg.message == self.WM_HOTKEY:
+                    fn = self._actions.get(msg.wParam)
+                    if fn:
+                        try:
+                            fn()
+                        except Exception:
+                            pass
+                elif msg.message == self.WM_APPLY:
+                    self._register()
+        finally:
+            self._unregister()
+
+    def _register(self) -> None:
+        with self._lock:
+            bindings = list(self._pending)
+        self._unregister()
+        errors = {}
+        for i, (mods, vk, names, fn) in enumerate(bindings, start=1):
+            if fr._user32.RegisterHotKey(None, i, mods | fr.MOD_NOREPEAT, vk):
+                self._actions[i] = fn
+            else:
+                err = ctypes.get_last_error()
+                text = "Taken by another app" if err == 1409 else f"Windows refused it (error {err})"
+                for n in names:
+                    errors[n] = text
+        self._errors = errors
+        self._done.set()
+
+    def _unregister(self) -> None:
+        for i in list(self._actions):
+            fr._user32.UnregisterHotKey(None, i)
+        self._actions = {}
+
+    def apply(self, bindings: list) -> dict:
+        """bindings: [(mods, vk, names, callback)]. Returns {name: error} for refused ones."""
+        self.ready.wait(2)
+        with self._lock:
+            self._pending = bindings
+        self._done.clear()
+        fr._user32.PostThreadMessageW(self._tid, self.WM_APPLY, 0, 0)
+        self._done.wait(2)
+        return dict(self._errors)
+
+    def stop(self) -> None:
+        if self._tid:
+            fr._user32.PostThreadMessageW(self._tid, self.WM_QUIT, 0, 0)
+
+
+# --------------------------------------------------------------------------------------
 # Engine: capture and recording on one thread
 # --------------------------------------------------------------------------------------
 
@@ -254,7 +376,8 @@ class Engine(threading.Thread):
                 try:
                     sess = session.record_session(
                         self.exe, capture, self.tracker, cursor, DATA_DIR, self.stop_recording.is_set,
-                        fps=args.fps, hotkey=self.ctrl.hotkey_spec, status=self.ctrl.on_status,
+                        fps=args.fps, hotkeys=self.ctrl.hotkey_combos,
+                        mic_muted=lambda: self.ctrl.muted, status=self.ctrl.on_status,
                         log=lambda _m: None, **payload)
                     self.ctrl.on_recorded(sess)
                 except Exception as exc:
@@ -274,12 +397,15 @@ class Engine(threading.Thread):
 # --------------------------------------------------------------------------------------
 
 class Controller:
-    # starting -> ready -> arming -> recording -> saving -> (review ->) rendering -> ready
-    def __init__(self, args, hotkey_spec, server: MediaServer):
-        self.args, self.hotkey_spec, self.server = args, hotkey_spec, server
+    # starting -> ready -> (countdown ->) arming -> recording -> saving -> (review ->)
+    # rendering -> ready
+    def __init__(self, args, server: MediaServer):
+        self.args, self.server = args, server
         self.settings = Settings(DATA_DIR / "settings.json")
         if args.out_dir != fr.DEFAULT_OUT_DIR:
             self.settings.data["out_dir"] = str(args.out_dir)
+        if normalize_hotkey(args.hotkey) != DEFAULTS["key_start"]:  # --hotkey for this run only
+            self.settings.data["key_start"] = self.settings.data["key_stop"] = normalize_hotkey(args.hotkey)
         self.lock = threading.RLock()
         self.state = "starting"
         self.status: dict = {}
@@ -295,7 +421,14 @@ class Controller:
         self.close_after = False
         self.stop_pending = False
         self.window = None
-        self.hotkey_error = ""
+        self.hotkeys = Hotkeys()
+        self.hotkey_errors: dict[str, str] = {}
+        self.hotkey_combos: list[tuple[int, int]] = []
+        self.muted = False
+        self.countdown_end: float | None = None
+        self.shell = shell_ui.ShellUi(on_stop=self.stop_key, on_mute=self.toggle_mute,
+                                      on_show=lambda: self.show_window())
+        self._tray_key = None
         self.engine = Engine(self)
         self._title = ""
 
@@ -337,6 +470,72 @@ class Controller:
             pass
         bring_to_front()
 
+    def hotkey_bindings(self):
+        """Settings -> [(mods, vk, names, callback)], plus {name: error} for unusable keys."""
+        s = self.settings.data
+        combos: dict[tuple[int, int], list[str]] = {}
+        errors = {}
+        for name in HOTKEY_NAMES:
+            spec = s[f"key_{name}"]
+            if not spec:
+                continue
+            try:
+                combos.setdefault(fr.parse_hotkey(spec), []).append(name)
+            except ValueError as exc:
+                errors[name] = str(exc)
+        out = []
+        for (mods, vk), names in combos.items():
+            if "start" in names and "stop" in names:
+                fn = self.toggle
+            elif "start" in names:
+                fn = self.start_key
+            elif "stop" in names:
+                fn = self.stop_key
+            else:
+                fn = self.toggle_mute
+            out.append((mods, vk, names, fn))
+        return out, errors
+
+    def apply_hotkeys(self, paused: bool = False) -> None:
+        bindings, errors = self.hotkey_bindings()
+        errors.update(self.hotkeys.apply([] if paused else bindings))
+        with self.lock:
+            self.hotkey_errors = {} if paused else errors
+            self.hotkey_combos = [(m, v) for m, v, _, _ in bindings]
+
+    def update_tray(self) -> None:
+        """Show the notification-area icon while a recording is starting, running or saving."""
+        with self.lock:
+            s, st = self.settings.data, self.state
+            show = bool(s["tray_icon"]) and st in ("countdown", "arming", "recording", "saving")
+            tip = {"countdown": "FollowRec: starting soon", "arming": "FollowRec: starting",
+                   "saving": "FollowRec: saving"}.get(st, "")
+            if st == "recording":
+                tip = f"FollowRec: recording {fr.fmt_time(self.status.get('elapsed', 0))}"
+            if self.muted and st != "saving":
+                tip += " (mic muted)"
+            stop = hotkey_label(s["key_stop"])
+            if st in ("countdown", "arming", "recording"):
+                tip += f"\nClick{' or ' + stop if stop else ''} to stop"
+            key = (show, tip, self.muted, bool(s["mic"]))
+            if key == self._tray_key:
+                return
+            self._tray_key = key
+        self.shell.tray(*key)
+
+    def countdown_rect(self):
+        """Monitor to show the countdown on: the locked one, else the one under the cursor."""
+        t = self.engine.tracker
+        mon = None
+        if t and t.monitors:
+            if t.locked_device:
+                mon = next((m for m in t.monitors if m.device == t.locked_device), None)
+            if mon is None:
+                mon = fr.nearest_monitor(t.monitors, *(fr.get_cursor_pos() or (0, 0)))
+        if mon is None:
+            return (0, 0, 1920, 1080), 1.0
+        return (mon.left, mon.top, mon.right, mon.bottom), mon.dpi / 96
+
     # ---------------------------------------------------------------- engine callbacks
     def on_displays(self, monitors, backend: str, first: bool = False) -> None:
         with self.lock:
@@ -371,6 +570,7 @@ class Controller:
                 self.state = "saving"
                 return
             self.state = "recording"
+        self.update_tray()
         if self.settings.data["minimize"] and self.window:
             try:
                 self.window.minimize()
@@ -392,8 +592,11 @@ class Controller:
                     self.set_title(f"\u25cf REC {fr.fmt_time(info['elapsed'])} - {APP}")
             elif info["phase"] == "finalizing" and self.state == "recording":
                 self.state = "saving"
+        self.update_tray()
 
     def on_recorded(self, sess: Path) -> None:
+        with self.lock:
+            self.muted = False
         ev = polish.load_events(sess)
         for w in ev.get("warnings", []):
             self.toast(w, "warn")
@@ -402,6 +605,7 @@ class Controller:
             with self.lock:
                 self.set_title(APP)
                 self.state = "ready"
+            self.update_tray()
             self.toast("Stopped before any video was captured, so nothing was saved.")
             self.finish_close_if_needed()
             return
@@ -417,6 +621,7 @@ class Controller:
                 review = True
             else:
                 review = False
+        self.update_tray()
         if review:
             self.show_window(REVIEW_SIZE)
         else:
@@ -425,7 +630,9 @@ class Controller:
     def on_record_error(self, text: str) -> None:
         with self.lock:
             self.state = "ready"
+            self.muted = False
             self.set_title(APP)
+        self.update_tray()
         self.toast(f"Recording failed: {text}", "error")
         self.finish_close_if_needed()
 
@@ -433,12 +640,22 @@ class Controller:
     def toggle(self) -> None:
         with self.lock:
             if self.state == "ready":
-                s = self.settings.data
-                self.state = "arming"
-                self.stop_pending = False
-                self.engine.commands.put(("start", {
-                    "mic": s["mic"], "mic_device": s["mic_device"] or None,
-                    "webcam": s["webcam"], "webcam_index": s["webcam_index"]}))
+                self.muted = False
+                secs = self.settings.data["countdown"]
+                if secs > 0 and not (self.args.duration or self.args.start_now):
+                    self.state = "countdown"
+                    self.countdown_end = time.monotonic() + secs
+                    rect, scale = self.countdown_rect()
+                    stop = hotkey_label(self.settings.data["key_stop"])
+                    self.shell.start_countdown(secs, rect, scale, f"{stop} cancels" if stop else "",
+                                               self._countdown_done)
+                else:
+                    self._arm()
+            elif self.state == "countdown":
+                self.state = "ready"
+                self.countdown_end = None
+                self.shell.cancel_countdown()
+                self.toast("Countdown cancelled.")
             elif self.state == "recording":
                 self.state = "saving"
                 self.engine.stop_recording.set()
@@ -450,6 +667,44 @@ class Controller:
                 self.toast("Export or discard this recording first.")
             elif self.state == "rendering":
                 self.toast("Still saving the last recording. Try again when it finishes.")
+        self.update_tray()
+
+    def _arm(self) -> None:
+        """Hand the start to the engine (call with the lock held)."""
+        s = self.settings.data
+        self.state = "arming"
+        self.stop_pending = False
+        self.engine.commands.put(("start", {
+            "mic": s["mic"], "mic_device": s["mic_device"] or None,
+            "webcam": s["webcam"], "webcam_index": s["webcam_index"]}))
+
+    def _countdown_done(self) -> None:
+        with self.lock:
+            if self.state != "countdown":
+                return
+            self.countdown_end = None
+            self._arm()
+        self.update_tray()
+
+    def start_key(self) -> None:
+        if self.state == "ready":
+            self.toggle()
+
+    def stop_key(self) -> None:
+        if self.state in ("countdown", "arming", "recording"):
+            self.toggle()
+
+    def toggle_mute(self) -> None:
+        with self.lock:
+            if not self.settings.data["mic"]:
+                text = "Turn on the microphone to use mute."
+            elif self.state not in ("countdown", "arming", "recording"):
+                text = "Mute works while recording."
+            else:
+                self.muted = not self.muted
+                text = "Microphone muted" if self.muted else "Microphone on"
+        self.toast(text)
+        self.update_tray()
 
     def start_render(self, sess: Path, start: float, end: float | None) -> None:
         stamp = sess.name
@@ -465,6 +720,7 @@ class Controller:
             self.server.media = {}
             self.render_cancel.clear()
             self.render_info = {"progress": 0.0, "started": time.monotonic(), "file": out.name}
+        self.update_tray()
         threading.Thread(target=self._render, args=(sess, out, effects, start, end), daemon=True).start()
 
     def _render(self, sess, out, effects, start, end) -> None:
@@ -479,6 +735,9 @@ class Controller:
                 with self.lock:
                     self.last_path = path
                 self.toast(f"Saved {path.name}", "success", action="show")
+                if self.settings.data["open_after_save"] and not self.close_after:
+                    import subprocess
+                    subprocess.Popen(["explorer", "/select,", str(path)])
                 session.prune_sessions(DATA_DIR, protect=sess)
             else:
                 self.toast("Export cancelled. The recording is kept; nothing was saved.")
@@ -506,6 +765,10 @@ class Controller:
     def on_closing(self) -> bool:
         """pywebview closing handler: False keeps the window open while we finish saving."""
         with self.lock:
+            if self.state == "countdown":
+                self.state = "ready"
+                self.countdown_end = None
+                self.shell.cancel_countdown()
             busy = self.state in ("arming", "recording", "saving", "review", "rendering")
             if not busy or self.close_after:
                 return not busy or self.state == "fatal"
@@ -546,9 +809,8 @@ class Api:
 
     def init(self) -> dict:
         c = self._c
-        hotkey = "+".join(p.strip().capitalize() for p in c.args.hotkey.split("+"))
-        return {"settings": c.settings.data, "hotkey": hotkey, "hotkey_error": c.hotkey_error,
-                "backgrounds": polish.BACKGROUNDS, "mics": session.list_microphones(),
+        return {"settings": c.settings.data, "hotkeys": self._hotkeys(), "hotkey_errors": c.hotkey_errors,
+                "hotkey_titles": HOTKEY_TITLES, "backgrounds": polish.BACKGROUNDS, "mics": session.list_microphones(),
                 "last": c.last_path.name if c.last_path else ""}
 
     def poll(self) -> dict:
@@ -565,23 +827,63 @@ class Api:
             review = None
             if c.review:
                 review = {k: v for k, v in c.review.items() if k != "session"}
+            cd = None
+            if c.state == "countdown" and c.countdown_end:
+                cd = max(1, int(-(-(c.countdown_end - time.monotonic()) // 1)))
             return {"state": c.state, "status": c.status, "monitors": c.monitors,
+                    "countdown": cd, "muted": c.muted, "hotkeys": self._hotkeys(),
+                    "hotkey_errors": c.hotkey_errors,
                     "backend": c.backend, "fatal": c.fatal, "toasts": toasts, "render": r,
                     "review": review, "closing": c.close_after,
                     "last": c.last_path.name if c.last_path else "",
                     "out_dir": str(c.out_dir)}
 
+    def _hotkeys(self) -> dict:
+        s = self._c.settings.data
+        return {n: hotkey_label(s[f"key_{n}"]) for n in HOTKEY_NAMES}
+
     def toggle(self) -> None:
         self._c.toggle()
 
+    def toggle_mute(self) -> None:
+        self._c.toggle_mute()
+
+    def pause_hotkeys(self, paused: bool) -> None:
+        """While the page records a new shortcut, so pressing the old one doesn't fire it."""
+        self._c.apply_hotkeys(paused=bool(paused))
+
+    def set_hotkey(self, name: str, spec: str) -> dict:
+        c = self._c
+        if name not in HOTKEY_NAMES:
+            return {"ok": False, "error": "Unknown shortcut"}
+        try:
+            norm = normalize_hotkey(spec)
+        except ValueError as exc:
+            c.apply_hotkeys()
+            return {"ok": False, "error": f"That shortcut won't work: {exc}"}
+        s = c.settings.data
+        for other in HOTKEY_NAMES:
+            if norm and other != name and {name, other} != {"start", "stop"} and s[f"key_{other}"] == norm:
+                c.apply_hotkeys()
+                return {"ok": False, "error": f"{hotkey_label(norm)} is already the "
+                                              f"{HOTKEY_TITLES[other].lower()} shortcut."}
+        s[f"key_{name}"] = norm
+        c.settings.save()
+        c.apply_hotkeys()
+        return {"ok": True, "settings": s, "hotkeys": self._hotkeys(), "hotkey_errors": c.hotkey_errors}
+
     def set(self, key: str, value) -> dict:
         c = self._c
+        if key.startswith("key_"):
+            return {"ok": False, "error": "Use set_hotkey for shortcuts"}
         try:
             c.settings.set(key, value)
         except (ValueError, TypeError) as exc:
             return {"ok": False, "error": str(exc)}
         if key == "monitor":
             c.engine.commands.put(("lock", c.settings.data["monitor"]))
+        if key in ("tray_icon", "mic"):
+            c.update_tray()
         return {"ok": True, "settings": c.settings.data}
 
     def export(self, start: float, end: float) -> None:
@@ -751,7 +1053,7 @@ def main() -> int:
     parser = fr.build_parser()
     try:
         args, _ = parser.parse_known_args()
-        hotkey_spec = fr.parse_hotkey(args.hotkey)
+        fr.parse_hotkey(args.hotkey)
         if not 1 <= args.fps <= 120 or args.debounce_ms < 0:
             raise ValueError("--fps must be 1..120 and --debounce-ms >= 0")
     except (SystemExit, ValueError) as exc:
@@ -763,12 +1065,10 @@ def main() -> int:
     import webview
 
     server = MediaServer(resource("ui"))
-    ctrl = Controller(args, hotkey_spec, server)
-    hotkey = fr.HotkeyListener(*hotkey_spec, ctrl.toggle)
-    hotkey.start()
-    hotkey.ready.wait(2)
-    if hotkey.error:
-        ctrl.hotkey_error = hotkey.error
+    ctrl = Controller(args, server)
+    ctrl.hotkeys.start()
+    ctrl.apply_hotkeys()
+    ctrl.shell.start()
     ctrl.engine.start()
 
     width, height = initial_size(MAIN_SIZE)
@@ -781,7 +1081,8 @@ def main() -> int:
     try:
         webview.start(private_mode=True, icon=str(resource("followrec.ico")))
     finally:
-        hotkey.stop()
+        ctrl.hotkeys.stop()
+        ctrl.shell.stop()
         ctrl.engine.stop_recording.set()
         ctrl.engine.commands.put(("quit", None))
         fr._winmm.timeEndPeriod(1)

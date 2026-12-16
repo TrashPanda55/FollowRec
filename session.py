@@ -83,11 +83,11 @@ def screen_to_source(entry: dict, x: float, y: float) -> tuple[float, float] | N
 class InputLogger(threading.Thread):
     """Polls mouse buttons and modifier shortcuts about 125 times a second."""
 
-    def __init__(self, ignore: tuple[int, int] | None = None):
+    def __init__(self, ignore=()):
         super().__init__(daemon=True)
         self.clicks: list[tuple[float, str, int, int]] = []  # (perf time, button, x, y)
         self.keys: list[tuple[float, str]] = []
-        self._ignore = ignore  # the app's own hotkey as (RegisterHotKey mods, vk)
+        self._ignore = set(ignore or ())  # the app's own hotkeys as (RegisterHotKey mods, vk)
         self._halt = threading.Event()
         self._gaks = fr._user32.GetAsyncKeyState
         self._gaks.restype = ctypes.c_short
@@ -116,7 +116,7 @@ class InputLogger(threading.Thread):
                 for vk in held - prev_keys:
                     mods = ((fr.MOD_CONTROL if ctrl else 0) | (fr.MOD_ALT if alt else 0)
                             | (fr.MOD_SHIFT if shift else 0) | (fr.MOD_WIN if win else 0))
-                    if self._ignore and (mods, vk) == self._ignore:
+                    if (mods, vk) in self._ignore:
                         continue
                     self.keys.append((now, shortcut_label(ctrl, alt, shift, win, vk)))
                 prev_keys = held
@@ -151,9 +151,10 @@ class MicRecorder:
 
     RATE = 48000
 
-    def __init__(self, path: Path, device_name: str | None = None):
+    def __init__(self, path: Path, device_name: str | None = None, muted=lambda: False):
         import sounddevice as sd
         self.path = path
+        self.muted = muted  # called per audio block: True writes silence
         self.first_sample_time: float | None = None
         self.level = 0.0
         self.error: str | None = None
@@ -189,6 +190,10 @@ class MicRecorder:
             if not 0 <= lag < 1:
                 lag = frames / self.RATE
             self.first_sample_time = time.perf_counter() - lag
+        if self.muted():
+            self._q.put(bytes(len(bytes(indata))))
+            self.level = 0.0
+            return
         self._q.put(bytes(indata))
         peak = int(abs(indata.astype("int32")).max()) if len(indata) else 0
         self.level = max(peak / 32768.0, self.level * 0.85)
@@ -285,7 +290,7 @@ def prune_sessions(data_dir: Path, keep: int = KEEP_SESSIONS, protect: Path | No
 def record_session(exe: str, capture: fr.Capture, tracker: fr.CursorTracker,
                    cursor: fr.CursorRenderer, data_dir: Path, stop_requested, *, fps: int = 30,
                    mic: bool = False, mic_device: str | None = None, webcam: bool = False,
-                   webcam_index: int = 0, hotkey: tuple[int, int] | None = None,
+                   webcam_index: int = 0, hotkeys=(), mic_muted=lambda: False,
                    status=lambda info: None, log=print) -> Path:
     """Record until stop_requested(); always finalizes. Returns the session folder."""
     import cv2
@@ -305,11 +310,11 @@ def record_session(exe: str, capture: fr.Capture, tracker: fr.CursorTracker,
     recorder = None
     if mic:
         try:
-            recorder = MicRecorder(sess / "mic.wav", mic_device)
+            recorder = MicRecorder(sess / "mic.wav", mic_device, mic_muted)
         except Exception as exc:
             warnings.append(f"Microphone unavailable: {exc}")
             log(warnings[-1])
-    inputs = InputLogger(hotkey)
+    inputs = InputLogger(hotkeys)
     inputs.start()
 
     entries: list[dict] = []

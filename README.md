@@ -45,20 +45,31 @@ folders after closing it. To run the app without building, use
 
 ### Recording
 
-- Press the red button or **Ctrl+Alt+R** (works while minimized) to start and stop. The
-  pill shows **Starting** while the mic and camera open, then **Recording** once frames are
-  actually being captured. The title bar shows `● REC 00:01:23` for the taskbar.
-- **Microphone**: on/off and device. A level meter moves while recording.
+- Press the red button or **Ctrl+Alt+R** (works while minimized) to start and stop. A
+  countdown (3 seconds by default, 0 to 10) appears on the screen you're about to record;
+  pressing stop during it cancels. The pill shows **Starting** while the mic and camera
+  open, then **Recording** once frames are actually being captured. The title bar shows
+  `● REC 00:01:23` for the taskbar.
+- **Tray icon**: a red dot by the clock while recording (it may sit in the hidden-icons
+  overflow). Click it to stop; right-click to stop, mute the mic or show the window.
+- **Microphone**: on/off and device. A level meter moves while recording; mute with the
+  button next to the timer, the tray menu or **Ctrl+Alt+M**. Muted stretches are silent.
 - **Camera**: on/off and which corner the round bubble goes in.
-- **Recording**: lock to one monitor or follow the cursor, show the review screen after
-  recording, minimize the window when recording starts, and the output folder.
+- **Recording**: follow the cursor or record only one chosen monitor, show the review
+  screen after recording, countdown length, minimize the window when recording starts,
+  the tray icon, and opening the folder when a video is saved.
+- **Shortcuts**: click a shortcut and press new keys to change start, stop and mute. The
+  same keys for start and stop make one toggle; Backspace clears one. A shortcut another app
+  already owns is flagged.
+- **Saves to**: the output folder, with **Change folder** at the bottom of the window.
 
 ### Effects (applied when the video is saved)
 
 | Effect | What it does |
 |---|---|
 | Auto zoom on clicks | Eases in (1.5x to 2.6x) just before each click and follows the cursor while zoomed. Clicks close together share one zoom. |
-| Smooth cursor | Removes jitter; the size slider scales it up to 2.5x. |
+| Smooth cursor | Removes jitter. |
+| Cursor size | **Automatic** keeps the pointer about the same readable size whatever the monitor's resolution or scaling (a 4K screen shrunk to 1080p would otherwise make it tiny). **Default** draws it as on screen; or pick 1.25x to 2.5x. |
 | Hide idle cursor | Fades the cursor out after 2 seconds without movement. |
 | Click rings | A short amber pulse where you click. |
 | Shortcut keys | Key-cap badges such as `Ctrl + Z`. Only combinations with Ctrl, Alt or Win are shown; plain typing, Shift-only and the numpad are never logged. |
@@ -144,6 +155,8 @@ These work for `followrec.py` and, where they make sense, for `FollowRec.exe`.
 - The camera is a critically damped spring: zoom eases in 0.6 s before a click, holds, and
   eases out; it never crosses a monitor cut.
 - The window is HTML (`ui/`) in pywebview, talking to Python through its JS bridge.
+- The tray icon and the countdown overlay (`shell_ui.py`) are plain Win32 calls through
+  ctypes: `Shell_NotifyIcon` and a click-through layered window, closed before capture starts.
 
 ## Tests
 
@@ -154,7 +167,8 @@ These work for `followrec.py` and, where they make sense, for `FollowRec.exe`.
 `test_followrec.py` covers monitor lookup, gaps, the debounce timer, hotkey parsing and
 letterbox geometry. `test_polish.py` covers the camera plan (anticipation, clamping, dead
 zone, hard cuts), cursor smoothing and fading, badges, trimming, audio alignment and the
-rule that plain typing is never logged.
+rule that plain typing is never logged. `test_app.py` covers the settings rules, shortcut
+names and the automatic cursor size.
 
 ## Known limits
 
