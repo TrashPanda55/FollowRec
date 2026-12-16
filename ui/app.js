@@ -13,6 +13,7 @@ let hotkey = "Ctrl+Alt+R";
 let last = { state: "starting" };
 let reviewKey = null;
 let trim = { start: 0, end: 0, dur: 0 };
+let backgrounds = {};
 
 // ------------------------------------------------------------------ helpers
 function fmtClock(s) {
@@ -64,9 +65,22 @@ function renderSettings() {
   $("#monitor").value = settings.monitor;
   $("#out-dir").textContent = settings.out_dir;
   $("#out-dir").title = settings.out_dir;
+  renderBackground(fx);
+}
+
+// Show the chosen background where people look: the swatch preview and the review player.
+function renderBackground(fx) {
+  const pair = backgrounds[fx.background_style] || Object.values(backgrounds)[0];
+  if (pair) {
+    document.documentElement.style.setProperty("--bg-a", pair[0]);
+    document.documentElement.style.setProperty("--bg-b", pair[1]);
+  }
+  $("#bg-name").textContent = fx.background_style;
+  $("#stage").classList.toggle("framed", !!fx.background);
 }
 
 function buildSwatches(bgs) {
+  backgrounds = bgs;
   const wrap = $("#swatches");
   wrap.innerHTML = "";
   Object.entries(bgs).forEach(([name, [a, b]]) => {
@@ -115,8 +129,13 @@ function wireSettings() {
   $("#mic-device").addEventListener("change", e => setSetting("mic_device", e.target.value));
   $("#monitor").addEventListener("change", e => setSetting("monitor", e.target.value));
   $("#change-folder").addEventListener("click", async () => {
+    const before = settings.out_dir;
     const res = await api.choose_folder();
-    if (res && res.settings) { settings = res.settings; renderSettings(); }
+    if (res && res.settings) {
+      settings = res.settings;
+      renderSettings();
+      if (settings.out_dir !== before) toast({ id: "f" + Date.now(), kind: "success", text: `Videos now save to ${settings.out_dir}` });
+    }
   });
   $("#open-folder").addEventListener("click", () => api.open_folder());
   $("#play-last").addEventListener("click", () => api.play_last());
