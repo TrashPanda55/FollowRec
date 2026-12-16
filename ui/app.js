@@ -261,10 +261,6 @@ function render(s) {
   }
 
   const rec = $("#rec"), title = $("#hero-title"), sub = $("#hero-sub");
-  const pill = { starting: "Starting", countdown: "Get ready", arming: "Starting", recording: "Recording",
-    saving: "Saving", review: "Review", rendering: "Saving video", updating: "Updating", fatal: "Can't record" }[s.state] || s.state;
-  $("#pill-text").textContent = s.closing ? "Closing" : pill;
-  $("#pill").hidden = s.state === "ready" && !s.closing;  // the hero already says it's ready
   rec.disabled = !["ready", "recording", "countdown"].includes(s.state);
   rec.setAttribute("aria-label", s.state === "recording" ? "Stop recording" : s.state === "countdown" ? "Cancel countdown" : "Start recording");
   $("#meter").hidden = true;
