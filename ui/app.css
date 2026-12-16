@@ -78,6 +78,27 @@ button:disabled { cursor: default; }
 @keyframes blink { 50% { opacity: 0.25; } }
 
 /* ---------------------------------------------------------------- hero */
+/* update banner */
+.update {
+  margin: 0 14px 10px; padding: 12px 12px 12px 14px;
+  display: flex; align-items: center; gap: 12px;
+  background: oklch(0.74 0.12 278 / 0.1); border-radius: var(--r-card);
+  border: 1px solid transparent; box-shadow: inset 0 0 0 1px oklch(0.74 0.12 278 / 0.28);
+}
+.update > .ico { color: var(--accent); flex: none; }
+.update-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.update-title { font-weight: 600; }
+.update-sub { color: var(--muted); font-size: 12px; }
+.update-sub[data-kind="error"] { color: var(--warn); }
+.update .bar { margin-top: 6px; flex: none; }
+.update-actions { display: flex; flex-direction: column; gap: 4px; flex: none; }
+.link {
+  padding: 0; border: 0; background: none; color: var(--accent); font: inherit;
+  text-decoration: underline; text-decoration-color: oklch(0.74 0.12 278 / 0.4); text-underline-offset: 2px;
+}
+@media (hover: hover) { .link:hover { text-decoration-color: currentColor; } }
+.version-text { padding-left: 30px; }
+
 .hero {
   margin: 0 14px 6px; padding: 16px;
   display: grid; grid-template-columns: auto 1fr; align-items: center; column-gap: 16px; row-gap: 12px;

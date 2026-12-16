@@ -16,6 +16,7 @@ let last = { state: "starting" };
 let reviewKey = null;
 let trim = { start: 0, end: 0, dur: 0 };
 let backgrounds = {};
+let appVersion = "";
 
 // ------------------------------------------------------------------ helpers
 function fmtClock(s) {
@@ -222,6 +223,13 @@ function wireSettings() {
   $("#open-folder").addEventListener("click", () => api.open_folder());
   $("#play-last").addEventListener("click", () => api.play_last());
   $("#rec").addEventListener("click", () => api.toggle());
+  $("#up-install").addEventListener("click", () => api.install_update());
+  $("#up-later").addEventListener("click", () => api.dismiss_update());
+  $("#up-skip").addEventListener("click", () => api.skip_update());
+  $("#up-notes").addEventListener("click", () => api.open_release());
+  $("#upd-now").addEventListener("click", () => {
+    if (last.update && last.update.state === "available") api.install_update(); else api.check_updates();
+  });
   $("#cancel-render").addEventListener("click", () => api.cancel_render());
   // Radio groups move with the arrow keys.
   $$('[role="radiogroup"]').forEach(group => group.addEventListener("keydown", e => {
@@ -253,7 +261,7 @@ function render(s) {
 
   const rec = $("#rec"), title = $("#hero-title"), sub = $("#hero-sub");
   const pill = { starting: "Starting", countdown: "Get ready", arming: "Starting", recording: "Recording",
-    saving: "Saving", review: "Review", rendering: "Saving video", fatal: "Can't record" }[s.state] || s.state;
+    saving: "Saving", review: "Review", rendering: "Saving video", updating: "Updating", fatal: "Can't record" }[s.state] || s.state;
   $("#pill-text").textContent = s.closing ? "Closing" : pill;
   $("#pill").hidden = s.state === "ready" && !s.closing;  // the hero already says it's ready
   rec.disabled = !["ready", "recording", "countdown"].includes(s.state);
@@ -315,6 +323,10 @@ function render(s) {
       $("#bar-fill").style.transform = `scaleX(${r.progress.toFixed(3)})`;
       break;
     }
+    case "updating":
+      title.textContent = "Updating…";
+      sub.textContent = "FollowRec restarts in a moment";
+      break;
     case "fatal":
       title.textContent = "FollowRec can't record";
       title.classList.add("fatal-text");
@@ -326,8 +338,60 @@ function render(s) {
   $$("[data-lock-recording]").forEach(el => { el.disabled = locked; });
   $("#play-last").disabled = !s.last;
   $("#play-last").title = s.last ? `Play ${s.last}` : "No recording yet";
+  renderUpdate(s.update);
   (s.toasts || []).forEach(toast);
   if (prev.state !== s.state && s.state === "ready" && prev.state === "rendering") $("#rec").focus({ preventScroll: true });
+}
+
+function setText(el, text) {
+  if (el.textContent !== text) el.textContent = text;
+}
+
+function ago(t) {
+  const m = Math.round((Date.now() / 1000 - t) / 60);
+  if (m < 1) return "just now";
+  if (m < 60) return `${m} min ago`;
+  const h = Math.round(m / 60);
+  return h < 24 ? `${h} h ago` : `${Math.round(h / 24)} d ago`;
+}
+
+function renderUpdate(u) {
+  u = u || { state: "idle" };
+  const busy = u.state === "downloading" || u.state === "installing";
+  const banner = $("#update");
+  banner.hidden = !(u.show && (u.state === "available" || busy));
+  if (!banner.hidden) {
+    const install = $("#up-install"), later = $("#up-later"), msg = $("#up-msg"), sub = $("#up-sub");
+    const p = u.state === "installing" ? 1 : u.progress || 0;
+    setText($("#up-title"), u.state === "downloading" ? `Downloading FollowRec ${u.version}`
+      : u.state === "installing" ? `Installing FollowRec ${u.version}` : `FollowRec ${u.version} is available`);
+    $("#up-bar").hidden = !busy;
+    $("#up-fill").style.transform = `scaleX(${p.toFixed(3)})`;
+    install.hidden = busy;
+    later.hidden = u.state === "installing";
+    setText(later, busy ? "Cancel" : "Later");
+    setText(install, u.blocked ? "Download" : u.error ? "Try again" : "Update");
+    install.title = u.blocked || "";
+    $("#up-links").hidden = busy || !!u.error;
+    setText($("#up-size"), u.size_mb ? ` · ${u.size_mb} MB` : "");
+    if (u.error) sub.dataset.kind = "error"; else delete sub.dataset.kind;
+    setText(msg, u.state === "downloading" ? `${Math.floor(p * 100)}% of ${u.size_mb} MB`
+      : u.state === "installing" ? "FollowRec restarts in a moment" : u.error || "");
+  }
+  // Updates card
+  const now = $("#upd-now");
+  now.disabled = u.state === "checking" || busy;
+  setText(now, u.state === "available" ? `Update to ${u.version}` : "Check now");
+  const checked = settings && settings.last_update_check;
+  const status = {
+    checking: "Checking…",
+    current: "Up to date",
+    available: `Version ${u.version} is available`,
+    downloading: `Downloading ${u.version}…`,
+    installing: `Installing ${u.version}…`,
+    error: u.error || "Couldn't check for updates",
+  }[u.state] || (checked ? `Last checked ${ago(checked)}` : "Not checked yet");
+  setText($("#upd-status"), status);
 }
 
 function switchView(view, s) {
@@ -519,6 +583,8 @@ async function boot(bridge) {
   hotkeyErrors = init.hotkey_errors || {};
   buildSwatches(init.backgrounds);
   buildMics(init.mics);
+  appVersion = init.version || "";
+  setText($("#version"), appVersion ? `FollowRec ${appVersion}` : "FollowRec");
   renderSettings();
   if (hotkeyErrors.start) {
     toast({ id: "hk", kind: "warn", text: `The ${hotkeys.start} shortcut is taken by another app. Pick another under Shortcuts, or use the button.` });
@@ -550,22 +616,29 @@ function makeMock(state) {
     mic: true, mic_device: "", webcam: false, webcam_index: 0, review: true, minimize: false, monitor: "",
     out_dir: "C:\\Users\\you\\Videos\\FollowRec",
     key_start: "ctrl+alt+r", key_stop: "ctrl+alt+r", key_mute: "ctrl+alt+m", countdown: 3, open_after_save: false, tray_icon: true,
+    check_updates: true, skip_version: "", last_update_check: Date.now() / 1000 - 3 * 3600,
   };
+  const upd = state === "update" ? { state: "available", show: true, version: "1.3.0", size_mb: 112, page: "", blocked: "" }
+    : state === "updating" ? { state: "downloading", show: true, version: "1.3.0", size_mb: 112, progress: 0 } : { state: "idle", show: false };
+  if (state === "update" || state === "updating") state = "ready";
   const hk = { start: "Ctrl+Alt+R", stop: "Ctrl+Alt+R", mute: "Ctrl+Alt+M" };
   const label = spec => spec.split("+").map(p => p.length === 1 || /^f\d/.test(p) ? p.toUpperCase() : p[0].toUpperCase() + p.slice(1)).join("+");
   const t0 = Date.now();
   const set = (obj, path, v) => { const k = path.split("."); let o = obj; while (k.length > 1) o = o[k.shift()]; o[k[0]] = v; };
   return {
-    init: async () => ({ settings: s, hotkeys: hk, hotkey_errors: {}, mics: ["Microphone Array (Intel® Smart Sound Technology for Digital Microphones)"],
+    init: async () => ({ version: "1.2.0", can_update: true, settings: s, hotkeys: hk, hotkey_errors: {}, mics: ["Microphone Array (Intel® Smart Sound Technology for Digital Microphones)"],
       backgrounds: { indigo: ["#1e1b4b", "#6d28d9"], ocean: ["#082f49", "#0e7490"], forest: ["#052e16", "#4d7c0f"], ember: ["#450a0a", "#c2410c"], graphite: ["#0a0a0a", "#3f3f46"], paper: ["#f4f4f5", "#d4d4d8"] }, last: "" }),
     poll: async () => ({ state, countdown: 3 - (Math.floor((Date.now() - t0) / 1000) % 3), muted: false, hotkeys: hk, hotkey_errors: {}, monitors: [{ device: "a", label: "Monitor 1", size: "1920×1080" }, { device: "b", label: "Monitor 2 (main)", size: "1920×1200" }],
       status: { elapsed: (Date.now() - t0) / 1000 + 83, monitor_index: 2, dropped: 0, mic_level: 0.1 + Math.random() * 0.2, webcam: null },
       render: { progress: ((Date.now() - t0) / 30000) % 1, eta: 24, file: "FollowRec_2026-12-16_09-12-44.mp4" },
       review: { url: "", duration: 42.3, fps: 30, clicks: [3.2, 8.9, 9.4, 21.0, 33.3], monitors: [{ start: 0, end: 14, label: "#2" }, { start: 14, end: 30, label: "#1" }, { start: 30, end: 42.3, label: "#2" }] },
-      toasts: [], last: "FollowRec_2026-12-16_08-40-02.mp4", fatal: "" }),
+      toasts: [], last: "FollowRec_2026-12-16_08-40-02.mp4", fatal: "",
+      update: (upd.state === "downloading" && (upd.progress = Math.min(1, upd.progress + 0.02)), upd) }),
     set: async (k, v) => { set(s, k, v); return { ok: true, settings: s }; },
     set_hotkey: async (n, spec) => { s["key_" + n] = spec; hk[n] = spec ? label(spec) : ""; return { ok: true, settings: s, hotkeys: hk, hotkey_errors: {} }; },
     pause_hotkeys: async () => {}, toggle_mute: async () => {},
+    check_updates: async () => { upd.state = "current"; upd.show = false; }, install_update: async () => { upd.state = "downloading"; upd.progress = 0; },
+    dismiss_update: async () => { upd.show = false; }, skip_update: async () => { upd.show = false; }, open_release: async () => {},
     toggle: async () => {}, export: async () => {}, discard: async () => {}, cancel_render: async () => {},
     open_folder: async () => {}, play_last: async () => {}, show_last: async () => {}, choose_folder: async () => ({ settings: s }),
   };

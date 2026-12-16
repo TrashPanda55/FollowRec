@@ -18,6 +18,7 @@ import os
 import queue
 import re
 import secrets
+import shutil
 import sys
 import threading
 import time
@@ -34,6 +35,8 @@ import followrec as fr  # noqa: E402
 import polish  # noqa: E402
 import session  # noqa: E402
 import shell_ui  # noqa: E402
+import updater  # noqa: E402
+from version import __version__  # noqa: E402
 
 APP = "FollowRec"
 DATA_DIR = Path(os.environ.get("USERPROFILE", str(Path.home()))) / ".followrec"
@@ -66,6 +69,9 @@ DEFAULTS = {
     "countdown": 3,  # seconds shown on screen before recording starts; 0 = none
     "open_after_save": False,
     "tray_icon": True,
+    "check_updates": True,  # look for a new GitHub release once a day
+    "skip_version": "",  # "Skip this version" on the update banner
+    "last_update_check": 0.0,
 }
 
 HOTKEY_NAMES = ("start", "stop", "mute")
@@ -431,6 +437,9 @@ class Controller:
         self._tray_key = None
         self.engine = Engine(self)
         self._title = ""
+        self.update = {"state": "idle", "show": False}  # what the page sees
+        self._update_info: dict | None = None  # full release info, download URL included
+        self._update_cancel = threading.Event()
 
     # ---------------------------------------------------------------- helpers
     @property
@@ -762,6 +771,106 @@ class Controller:
         if self.close_after and self.window:
             threading.Thread(target=self.window.destroy, daemon=True).start()
 
+    # ---------------------------------------------------------------- updates
+    def startup_updates(self) -> None:
+        """Background: tidy up after an update, report it, then the daily check."""
+        if "--updated" in sys.argv:
+            self.toast(f"Updated to FollowRec {__version__}.", "success")
+        elif "--update-failed" in sys.argv:
+            self.toast(f"The update didn't finish, so you're still on {__version__}. "
+                       f"Details are in {updater.LOG}.", "error")
+        updater.cleanup()
+        time.sleep(4)
+        s = self.settings.data
+        due = time.time() - float(s.get("last_update_check") or 0) > 20 * 3600
+        if s["check_updates"] and due and updater.app_dir() and not self.args.duration:
+            self.check_updates(manual=False)
+
+    def check_updates(self, manual: bool = True) -> None:
+        with self.lock:
+            if self.update["state"] in ("checking", "downloading", "installing"):
+                return
+            self.update = {**self.update, "state": "checking", "error": ""}
+        try:
+            info = updater.check()
+        except (updater.UpdateError, ValueError) as exc:
+            updater.log(f"check failed: {exc}")
+            with self.lock:
+                self.update = {"state": "error" if manual else "idle", "show": False, "error": str(exc)}
+            return
+        self.settings.data["last_update_check"] = time.time()
+        self.settings.save()
+        with self.lock:
+            self._update_info = info
+            if not info["newer"]:
+                self.update = {"state": "current", "show": False, "checked": time.time()}
+                return
+            skipped = info["version"] == self.settings.data["skip_version"]
+            self.update = {"state": "available", "show": manual or not skipped, "version": info["version"],
+                           "notes": info["notes"][:4000], "page": info["page"],
+                           "size_mb": round(info["size"] / 2**20), "blocked": updater.can_install()}
+
+    def install_update(self) -> None:
+        with self.lock:
+            info = self._update_info
+            if self.update["state"] != "available" or not info:
+                return
+            if self.state != "ready":
+                self.toast("Finish what you're recording or saving, then update.")
+                return
+            reason = updater.can_install()
+            if reason:
+                self.toast(f"{reason} Opening the release page instead.")
+                os.startfile(info["page"])
+                return
+            self._update_cancel.clear()
+            self.update = {**self.update, "state": "downloading", "progress": 0.0}
+        threading.Thread(target=self._install, args=(info,), daemon=True, name="update").start()
+
+    def _install(self, info: dict) -> None:
+        app = updater.app_dir()
+        stage = updater.staging_dir(app)
+
+        def progress(done, total):
+            with self.lock:
+                self.update["progress"] = done / total if total else 0.0
+        try:
+            zp = updater.download(info, stage, progress, self._update_cancel.is_set)
+            with self.lock:
+                self.update["state"] = "installing"
+            new = updater.extract(zp, stage)
+            zp.unlink(missing_ok=True)
+            with self.lock:
+                if self.state != "ready":  # a recording started meanwhile: try again later
+                    raise updater.UpdateError("A recording started, so the update waits. Click Update again when done.")
+                updater.log(f"install: {__version__} -> {info['version']}")
+                updater.launch_finisher(new, app)
+                self.state = "updating"
+            self.toast(f"Restarting into FollowRec {info['version']}…")
+            time.sleep(0.6)
+            if self.window:
+                self.window.destroy()
+        except (updater.UpdateError, OSError) as exc:
+            cancelled = self._update_cancel.is_set()
+            updater.log(f"install failed: {exc!r}")
+            shutil.rmtree(stage, ignore_errors=True)
+            with self.lock:
+                self.update = {**self.update, "state": "available", "show": not cancelled,
+                               "error": "" if cancelled else str(exc)}
+
+    def dismiss_update(self) -> None:
+        with self.lock:
+            if self.update["state"] == "downloading":
+                self._update_cancel.set()
+            self.update = {**self.update, "show": False, "error": ""}
+
+    def skip_update(self) -> None:
+        with self.lock:
+            v = self.update.get("version", "")
+            self.update = {**self.update, "show": False}
+        if v:
+            self.settings.set("skip_version", v)
+
     def on_closing(self) -> bool:
         """pywebview closing handler: False keeps the window open while we finish saving."""
         with self.lock:
@@ -811,7 +920,8 @@ class Api:
         c = self._c
         return {"settings": c.settings.data, "hotkeys": self._hotkeys(), "hotkey_errors": c.hotkey_errors,
                 "hotkey_titles": HOTKEY_TITLES, "backgrounds": polish.BACKGROUNDS, "mics": session.list_microphones(),
-                "last": c.last_path.name if c.last_path else ""}
+                "last": c.last_path.name if c.last_path else "", "version": __version__,
+                "can_update": updater.app_dir() is not None}
 
     def poll(self) -> dict:
         c = self._c
@@ -836,7 +946,7 @@ class Api:
                     "backend": c.backend, "fatal": c.fatal, "toasts": toasts, "render": r,
                     "review": review, "closing": c.close_after,
                     "last": c.last_path.name if c.last_path else "",
-                    "out_dir": str(c.out_dir)}
+                    "out_dir": str(c.out_dir), "update": dict(c.update)}
 
     def _hotkeys(self) -> dict:
         s = self._c.settings.data
@@ -941,6 +1051,21 @@ class Api:
             with c.lock:
                 c.last_path = c._find_last()
         return {"settings": c.settings.data}
+
+    def check_updates(self) -> None:
+        threading.Thread(target=self._c.check_updates, daemon=True, name="update-check").start()
+
+    def install_update(self) -> None:
+        self._c.install_update()
+
+    def dismiss_update(self) -> None:
+        self._c.dismiss_update()
+
+    def skip_update(self) -> None:
+        self._c.skip_update()
+
+    def open_release(self) -> None:
+        os.startfile(self._c.update.get("page") or updater.RELEASES_PAGE)
 
     def refresh_mics(self) -> list:
         return session.list_microphones()
@@ -1078,6 +1203,7 @@ def main() -> int:
     window.events.shown += lambda: fit_window((width, height))
     ctrl.window = window
     window.events.closing += ctrl.on_closing
+    threading.Thread(target=ctrl.startup_updates, daemon=True, name="update-start").start()
     try:
         webview.start(private_mode=True, icon=str(resource("followrec.ico")))
     finally:
@@ -1089,7 +1215,18 @@ def main() -> int:
     return 0
 
 
+def finish_update_main() -> int:
+    """FollowRec.exe --finish-update <app dir> --wait-pid <pid>: see updater.py."""
+    argv = sys.argv
+    try:
+        app = Path(argv[argv.index("--finish-update") + 1])
+        pid = int(argv[argv.index("--wait-pid") + 1])
+    except (ValueError, IndexError):
+        return 2
+    return updater.finish_update(app, pid)
+
+
 if __name__ == "__main__":
-    code = main()
+    code = finish_update_main() if "--finish-update" in sys.argv else main()
     # Recordings are finalized by now; skip teardown (dxcam COM objects can crash at exit).
     os._exit(code)

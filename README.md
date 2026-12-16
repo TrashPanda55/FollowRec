@@ -88,6 +88,22 @@ the recording away after asking.
 Closing the window while recording or reviewing saves the whole recording first. Only one
 window runs at a time; launching it again brings the open window to the front.
 
+### Updates
+
+Once a day FollowRec asks GitHub whether a newer release is out. When there is one, a banner
+offers **Update**, **Later** or **Skip this version**; **What's new** opens the release
+page. **Update** downloads the release zip next to the app folder, checks it against the
+SHA-256 GitHub publishes for it, and restarts into the new version. The old folder is moved
+aside and replaced in place, so desktop shortcuts and taskbar pins keep working, and any
+failure puts the old version back. Nothing installs while you are recording or saving.
+
+Turn the daily check off, or check now, under **Updates** in the window. No admin rights are
+needed, but the app folder's parent must be writable. If company policy blocks the
+download or the swap, the update falls back to opening the release page. Each step is
+logged in `%USERPROFILE%\.followrec\update.log`.
+
+Copies older than 1.2.0 don't have the updater: install 1.2.0 by hand once.
+
 ### Where data goes
 
 - Videos: `%USERPROFILE%\Videos\FollowRec\FollowRec_YYYY-MM-DD_HH-MM-SS.mp4` (changeable).
@@ -96,8 +112,10 @@ window runs at a time; launching it again brings the open window to the front.
   can re-save; older ones are deleted automatically. Delete the folder at any time.
 - Settings: `%USERPROFILE%\.followrec\settings.json`.
 
-Nothing leaves the machine. The review player is served from `127.0.0.1` on a random port
-with a per-recording token.
+Recordings never leave the machine. The only network traffic is the daily update check (and
+the download, when you click Update), which goes to github.com and sends nothing about you
+or your recordings. The review player is served from `127.0.0.1` on a random port with a
+per-recording token.
 
 To re-render a session from the console:
 
@@ -157,6 +175,24 @@ These work for `followrec.py` and, where they make sense, for `FollowRec.exe`.
 - The window is HTML (`ui/`) in pywebview, talking to Python through its JS bridge.
 - The tray icon and the countdown overlay (`shell_ui.py`) are plain Win32 calls through
   ctypes: `Shell_NotifyIcon` and a click-through layered window, closed before capture starts.
+- Updates (`updater.py`) read the latest release from the GitHub API, or, when its
+  anonymous rate limit is used up (common behind a shared office address), from the
+  `/releases/latest` redirect plus the `.sha256` file beside the zip. The running app
+  starts the downloaded exe with `--finish-update`; that exe waits for the old process to
+  exit, swaps the folders and starts the new app, which deletes the leftovers.
+
+## Releasing
+
+1. Set `__version__` in `version.py` (for example `1.3.0`), commit and push.
+2. Build (`build.cmd`), copy the `licenses` folder into `dist\FollowRec`, and zip the folder
+   as `FollowRec-v1.3.0-win64.zip` with `FollowRec\` at the top of the zip.
+3. Write its checksum beside it, in `sha256sum` format:
+   ```powershell
+   $h = (Get-FileHash FollowRec-v1.3.0-win64.zip -Algorithm SHA256).Hash.ToLower()
+   "$h  FollowRec-v1.3.0-win64.zip" | Set-Content -Encoding ascii FollowRec-v1.3.0-win64.zip.sha256
+   ```
+4. Publish a GitHub release tagged `v1.3.0` (not a draft or prerelease) with both files.
+   Running copies offer it within a day.
 
 ## Tests
 
@@ -168,7 +204,8 @@ These work for `followrec.py` and, where they make sense, for `FollowRec.exe`.
 letterbox geometry. `test_polish.py` covers the camera plan (anticipation, clamping, dead
 zone, hard cuts), cursor smoothing and fading, badges, trimming, audio alignment and the
 rule that plain typing is never logged. `test_app.py` covers the settings rules, shortcut
-names and the automatic cursor size.
+names and the automatic cursor size. `test_updater.py` covers version comparison, release
+parsing, the download size and checksum checks and safe unzipping.
 
 ## Known limits
 

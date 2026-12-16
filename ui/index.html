@@ -30,6 +30,7 @@
   <symbol id="i-open" viewBox="0 0 24 24"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5h3.6l2 2.2h7.4A2.5 2.5 0 0 1 21 9.7v1.3M3 7.5v10A2.5 2.5 0 0 0 5.5 20h11l3.5-7.5H7l-4 7"/></symbol>
   <symbol id="i-start" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="3.5"/></symbol>
   <symbol id="i-stop" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><rect x="9" y="9" width="6" height="6" rx="1"/></symbol>
+  <symbol id="i-update" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.4-5.7M20 4v4.5h-4.5"/><path d="M12 8v5l3 2"/></symbol>
   <symbol id="i-export" viewBox="0 0 24 24"><path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M5 19.5h14"/></symbol>
 </svg>
 
@@ -40,6 +41,19 @@
       <div class="brand"><span class="logo" aria-hidden="true"></span>FollowRec</div>
       <span class="pill" id="pill"><span class="pill-dot" aria-hidden="true"></span><span id="pill-text">Starting</span></span>
     </header>
+
+    <section class="update" id="update" aria-labelledby="up-title" hidden>
+      <svg class="ico" aria-hidden="true"><use href="#i-update"/></svg>
+      <div class="update-text">
+        <div class="update-title" id="up-title">A new version is available</div>
+        <div class="update-sub" id="up-sub"><span id="up-msg"></span><span id="up-links"><button class="link" id="up-notes" type="button">What's new</button><span id="up-size"></span> · <button class="link" id="up-skip" type="button">Skip this version</button></span></div>
+        <div class="bar" id="up-bar" hidden><span id="up-fill"></span></div>
+      </div>
+      <div class="update-actions">
+        <button class="btn small primary" id="up-install" type="button">Update</button>
+        <button class="btn small ghost" id="up-later" type="button">Later</button>
+      </div>
+    </section>
 
     <section class="hero" aria-live="polite">
       <button class="rec-btn" id="rec" type="button" aria-label="Start recording" disabled>
@@ -206,6 +220,21 @@
             <button type="button" class="keycap" aria-describedby="l-hk-mute e-hk-mute" data-hk-btn="mute"></button>
           </div>
           <p class="card-hint">Click a shortcut, then press the new keys. Use the same keys for start and stop to toggle. <kbd>Esc</kbd> cancels, <kbd>Backspace</kbd> clears.</p>
+        </div>
+      </section>
+
+      <section class="group" aria-labelledby="h-updates">
+        <h2 id="h-updates">Updates</h2>
+        <div class="card">
+          <div class="row">
+            <svg class="ico"><use href="#i-update"/></svg>
+            <div class="row-text"><span class="row-label" id="l-updates">Check for updates</span><span class="row-desc">Looks for a new release on GitHub once a day</span></div>
+            <button class="switch" role="switch" aria-checked="true" aria-labelledby="l-updates" data-key="check_updates"></button>
+          </div>
+          <div class="row">
+            <div class="row-text version-text"><span class="row-label num" id="version">FollowRec</span><span class="row-desc" id="upd-status" aria-live="polite"></span></div>
+            <button class="btn small" id="upd-now" type="button">Check now</button>
+          </div>
         </div>
       </section>
     </div>
