@@ -208,7 +208,7 @@ class MediaHandler(BaseHTTPRequestHandler):
         if m:
             p = (self.server.ui_dir / m.group(1)).resolve()
             return p if p.parent == self.server.ui_dir and p.is_file() else None
-        m = re.fullmatch(r"/media/([A-Za-z0-9_-]+)/(screen\.mp4)", path)
+        m = re.fullmatch(r"/media/([A-Za-z0-9_-]+)/(screen\.mp4|webcam\.mp4)", path)
         if m and m.group(1) in self.server.media:
             p = self.server.media[m.group(1)] / m.group(2)
             return p if p.is_file() else None
@@ -1006,6 +1006,28 @@ class Api:
         end = float(end)
         c.start_render(sess, start, None if end >= dur - 0.02 else end)
         c.show_window(MAIN_SIZE)
+
+    def preview(self, with_sprites: bool = False) -> dict | None:
+        """Effect plans for the session under review, so the player can draw the zoom, cursor,
+        rings, shortcuts, background and webcam live. Called again when a setting that changes
+        a plan (zoom, smoothing, idle hide) changes."""
+        c = self._c
+        with c.lock:
+            if not c.review:
+                return None
+            sess, url = c.review["session"], c.review["url"]
+            effects = polish.Effects.from_dict(c.settings.data["effects"])
+        try:
+            ev = polish.load_events(sess)
+            out = {"plan": polish.preview_plan(ev, effects), "webcam": None}
+            cam = ev.get("webcam")
+            if cam and cam.get("file") == "webcam.mp4" and (sess / cam["file"]).exists():
+                out["webcam"] = url.rsplit("/", 1)[0] + "/webcam.mp4"
+            if with_sprites:
+                out["sprites"] = polish.preview_sprites(polish.load_sprites(sess / "cursors.npz"))
+            return out
+        except Exception as exc:  # the plain video still plays; the export is unaffected
+            return {"error": f"{type(exc).__name__}: {exc}"}
 
     def discard(self) -> None:
         c = self._c

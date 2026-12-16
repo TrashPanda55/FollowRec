@@ -224,3 +224,33 @@ def test_background_presets_are_valid_colors():
         for c in (a, b):
             assert len(c) == 7 and c[0] == "#"
             int(c[1:], 16)
+
+
+def test_preview_plan_matches_the_render_plans():
+    n, fps = 90, 30
+    mons = [{"x0": 0, "y0": 0, "nw": 1920, "nh": 1080, "s": 1.0, "label": "#1"}]
+    cursor = [[100 + i * 5, 200, 7] if i != 50 else None for i in range(n)]
+    ev = {"fps": fps, "frames": n, "source": [1920, 1080], "monitors": mons, "frame_mon": [0] * n,
+          "cursor": cursor, "clicks": [[30, 250, 200, "left"]], "keys": [[10, "Ctrl+C"]]}
+    fx = polish.Effects()
+    p = polish.preview_plan(ev, fx)
+    cam = polish.plan_camera(ev["frame_mon"], mons, cursor, ev["clicks"], fps, fx.zoom, (1920, 1080))
+    assert len(p["cam"]) == 3 * n and len(p["cursor"]) == 4 * n
+    assert p["cam"][30 * 3] == pytest.approx(cam[30][0], abs=1e-3)
+    assert p["cursor"][50 * 4 + 2] == -1  # hidden frame
+    assert p["cursor"][20 * 4 + 2] == 7
+    assert p["badges"][0]["label"] == "Ctrl+C" and p["clicks"] == [[30, 250, 200]]
+    off = polish.preview_plan(ev, polish.Effects(auto_zoom=False, hide_idle_cursor=False))
+    assert set(off["cam"][0::3]) == {1.0} and set(off["cursor"][3::4]) <= {0, 1.0}
+
+
+def test_preview_sprites_are_png_data_urls():
+    np = pytest.importorskip("numpy")
+    color = np.full((4, 3, 3), 200, np.float32)
+    alpha = np.ones((4, 3, 1), np.float32)
+    inv = np.zeros((4, 3), bool)
+    inv[1, 1] = True
+    out = polish.preview_sprites({0: (color, alpha, inv, 1, 2)})
+    s = out["0"]
+    assert s["img"].startswith("data:image/png;base64,") and s["inv"].startswith("data:image/png;base64,")
+    assert (s["w"], s["h"], s["hx"], s["hy"]) == (3, 4, 1, 2)

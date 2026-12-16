@@ -637,6 +637,64 @@ def load_events(session: Path) -> dict:
     return json.loads((session / "events.json").read_text(encoding="utf-8"))
 
 
+# --------------------------------------------------------------------------------------
+# Live preview: the same plans, handed to the review player, which draws them on a canvas
+# --------------------------------------------------------------------------------------
+
+def preview_plan(ev: dict, effects: Effects) -> dict:
+    """Per-frame plans for the review player. Only the settings that change a plan matter
+    here (zoom, smoothing, idle hide); the rest is drawing, done in the page."""
+    fps, n = ev["fps"], ev["frames"]
+    frame_mon, cursor_raw, clicks = ev["frame_mon"], ev["cursor"], ev["clicks"]
+    cam = plan_camera(frame_mon, ev["monitors"], cursor_raw, clicks, fps,
+                      effects.zoom if effects.auto_zoom else 1.0, tuple(ev["source"]))
+    cursor = smooth_cursor(cursor_raw, frame_mon, fps) if effects.smooth_cursor else \
+        [tuple(c) if c else None for c in cursor_raw]
+    alpha = cursor_alpha(cursor_raw, fps, [c[0] for c in clicks]) if effects.hide_idle_cursor else [1.0] * n
+    flat_cam, flat_cur = [], []
+    for i in range(n):
+        z, cx, cy = cam[i] if i < len(cam) else (1.0, 0.0, 0.0)
+        flat_cam += [round(z, 4), round(cx, 1), round(cy, 1)]
+        c = cursor[i] if i < len(cursor) else None
+        a = alpha[i] if i < len(alpha) else 0.0
+        flat_cur += [round(c[0], 1), round(c[1], 1), int(c[2]), round(a, 3)] if c else [0, 0, -1, 0]
+    cam_info = ev.get("webcam")
+    return {
+        "fps": fps, "frames": n, "source": list(ev["source"]), "frame_mon": frame_mon,
+        "monitors": [{k: m[k] for k in ("x0", "y0", "nw", "nh", "s")} for m in ev["monitors"]],
+        "cam": flat_cam, "cursor": flat_cur,
+        "clicks": [[int(c[0]), c[1], c[2]] for c in clicks],
+        "badges": [{k: s[k] for k in ("start", "end", "label", "fade_in", "fade_out")}
+                   for s in badge_track(ev["keys"], n, fps)],
+        "webcam_ok": (cam_info or {}).get("ok") or [],
+        "pad": PAD, "radius": RADIUS, "ring_s": RING_S, "auto_cursor_px": AUTO_CURSOR_PX,
+    }
+
+
+def preview_sprites(sprites: dict) -> dict:
+    """Cursor sprites as PNG data URLs: {key: {img, inv, w, h, hx, hy}}. inv is a white mask of
+    the pixels the cursor inverts (the I-beam), drawn with a difference blend."""
+    import base64
+    import cv2
+    import numpy as np
+
+    def url(arr) -> str:
+        ok, buf = cv2.imencode(".png", arr)
+        return "data:image/png;base64," + base64.b64encode(buf.tobytes()).decode("ascii") if ok else ""
+
+    out = {}
+    for k, (color, alpha, invert, hx, hy) in sprites.items():
+        h, w = alpha.shape[:2]
+        bgra = np.dstack([np.clip(color, 0, 255), np.clip(alpha, 0, 1) * 255]).astype(np.uint8)
+        inv = None
+        if invert.any():
+            m = np.zeros((h, w, 4), np.uint8)
+            m[invert] = 255
+            inv = url(m)
+        out[str(k)] = {"img": url(bgra), "inv": inv, "w": w, "h": h, "hx": hx, "hy": hy}
+    return out
+
+
 def render(session: Path, out_path: Path, effects: Effects, exe: str, start_s: float = 0.0,
            end_s: float | None = None, progress=lambda frac: None, cancelled=lambda: False,
            crf: int = 20, preset: str = "faster", log=print) -> Path | None:

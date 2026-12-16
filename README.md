@@ -76,10 +76,12 @@ folders after closing it. To run the app without building, use
 | Background | Padding, rounded corners and a shadow on one of six gradients. |
 
 Effects can be changed on the review screen too, so one recording can be saved several ways.
+The review player previews them live: zoom, cursor, click rings, shortcut keys, background
+and webcam bubble are drawn over the raw capture with the same plans the export uses.
 
 ### Review and trim
 
-After you stop, the review screen plays the raw capture. Drag the handles on the timeline,
+After you stop, the review screen plays the capture with your effects. Drag the handles on the timeline,
 or press **I** and **O** to set the start and end at the playhead. **Space** plays. The
 timeline shows which monitor was recorded and a tick for every click. **Save video**
 renders the polished MP4 (roughly twice real time on the test laptop); **Discard** throws

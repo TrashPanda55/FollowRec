@@ -75,6 +75,7 @@ function renderSettings() {
   $("#out-dir").title = settings.out_dir;
   renderBackground(fx);
   renderHotkeys();
+  previewSettingsChanged();
 }
 
 function renderHotkeys() {
@@ -409,6 +410,7 @@ function switchView(view, s) {
     v.removeAttribute("src");
     v.load();
     reviewKey = null;
+    closePreview();
   }
 }
 
@@ -455,6 +457,8 @@ function openReview(rv) {
   reviewKey = rv.url;
   trim = { start: 0, end: rv.duration, dur: rv.duration };
   video.src = rv.url;
+  closePreview();
+  loadPreview(true);
   const clicks = rv.clicks.length;
   $("#rv-meta").textContent = `${fmtShort(rv.duration)} recorded · ${clicks} click${clicks === 1 ? "" : "s"}`;
   const track = $("#tl-track");
@@ -475,6 +479,316 @@ function openReview(rv) {
   }
   drawTrim();
   setTimeout(() => $("#big-play").focus({ preventScroll: true }), 50);
+}
+
+// ------------------------------------------------------------------ live effects preview
+// Python sends the same per-frame plans the export uses (camera, cursor, opacity, clicks,
+// shortcuts); this draws them over the video on a canvas in 1920x1080 output space, mirroring
+// polish.Renderer.compose. Settings that only change drawing redraw at once; the ones that
+// change a plan (zoom, smoothing, idle hide) fetch a new plan.
+const OUT_W = 1920, OUT_H = 1080;
+const canvas = $("#canvas");
+const ctx = canvas.getContext("2d");
+const camVideo = $("#cam-video");
+const pv = { plan: null, sprites: {}, images: {}, planKey: "", bgCache: new Map(), loading: false, session: null };
+
+function planKey(fx) {
+  return [fx.auto_zoom, fx.zoom, fx.smooth_cursor, fx.hide_idle_cursor].join("|");
+}
+
+async function loadPreview(withSprites) {
+  if (!api.preview || !settings) return;
+  const session = reviewKey;
+  const key = planKey(settings.effects);
+  pv.planKey = key;
+  const res = await api.preview(withSprites);
+  if (session !== reviewKey || key !== pv.planKey) return; // superseded
+  if (!res || res.error || !res.plan) {
+    if (res && res.error) console.warn("preview:", res.error);
+    $("#stage").classList.remove("live");
+    return;
+  }
+  pv.plan = res.plan;
+  if (withSprites) {
+    pv.sprites = res.sprites || {};
+    pv.images = {};
+    for (const [k, s] of Object.entries(pv.sprites)) {
+      const img = new Image(); img.src = s.img; img.onload = () => drawPreview();
+      const inv = s.inv ? Object.assign(new Image(), { src: s.inv }) : null;
+      pv.images[k] = { img, inv };
+    }
+    if (res.webcam) { camVideo.src = res.webcam; } else { camVideo.removeAttribute("src"); camVideo.load(); }
+  }
+  $("#stage").classList.add("live");
+  sizeCanvas();
+  drawPreview();
+}
+
+function closePreview() {
+  pv.plan = null; pv.sprites = {}; pv.images = {}; pv.planKey = "";
+  $("#stage").classList.remove("live");
+  camVideo.pause(); camVideo.removeAttribute("src"); camVideo.load();
+}
+
+// Called from renderSettings: redraw, or refetch the plan if a plan setting changed.
+function previewSettingsChanged() {
+  if (!reviewKey || !settings) return;
+  if (pv.plan && planKey(settings.effects) !== pv.planKey) loadPreview(false);
+  else drawPreview();
+}
+
+function sizeCanvas() {
+  const r = canvas.getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1;
+  const w = Math.max(1, Math.round(r.width * dpr)), h = Math.max(1, Math.round(r.height * dpr));
+  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+}
+new ResizeObserver(() => { if (pv.plan) { sizeCanvas(); drawPreview(); } }).observe(canvas);
+
+function letterbox(w, h, ow, oh) {
+  const s = Math.min(ow / w, oh / h);
+  const nw = Math.min(ow, Math.round(w * s)), nh = Math.min(oh, Math.round(h * s));
+  return [nw, nh, Math.floor((ow - nw) / 2), Math.floor((oh - nh) / 2)];
+}
+
+function monitorEntry(m) {
+  const p = pv.plan;
+  if (m >= 0 && p.monitors[m]) return p.monitors[m];
+  return { x0: 0, y0: 0, nw: p.source[0], nh: p.source[1], s: 1 };
+}
+
+function windowRect(e, framed) {
+  if (framed) {
+    const pad = pv.plan.pad;
+    const [ww, wh, wx, wy] = letterbox(e.nw, e.nh, OUT_W - 2 * pad, OUT_H - 2 * pad);
+    return [wx + pad, wy + pad, ww, wh];
+  }
+  const [ww, wh, wx, wy] = letterbox(e.nw, e.nh, OUT_W, OUT_H);
+  return [wx, wy, ww, wh];
+}
+
+// Gradient, glow and drop shadow, as polish.make_background and Renderer.window draw them.
+function background(style, rect) {
+  const key = `${style}|${rect.join(",")}|${canvas.width}`;
+  let c = pv.bgCache.get(key);
+  if (c) return c;
+  if (pv.bgCache.size > 8) pv.bgCache.clear();
+  c = document.createElement("canvas");
+  c.width = canvas.width; c.height = canvas.height;
+  const g = c.getContext("2d");
+  const q = c.width / OUT_W;
+  g.setTransform(q, 0, 0, q, 0, 0);
+  const [c1, c2] = backgrounds[style] || Object.values(backgrounds)[0] || ["#1e1b4b", "#6d28d9"];
+  const a = 0.62 / OUT_W, b = 0.38 / OUT_H, s = a * a + b * b;
+  const lin = g.createLinearGradient(0, 0, a / s, b / s);
+  lin.addColorStop(0, c1); lin.addColorStop(1, c2);
+  g.fillStyle = lin; g.fillRect(0, 0, OUT_W, OUT_H);
+  // glow: +22 * exp(-(dx/0.55W)^2 - (dy/0.8H)^2), added on top
+  g.save();
+  g.translate(OUT_W * 0.18, -OUT_H * 0.1); g.scale(OUT_W * 0.55, OUT_H * 0.8);
+  const rad = g.createRadialGradient(0, 0, 0, 0, 0, 3);
+  for (let k = 0; k <= 12; k++) { const r = (k / 12) * 3; rad.addColorStop(k / 12, `rgba(255,255,255,${(22 / 255) * Math.exp(-r * r)})`); }
+  g.globalCompositeOperation = "lighter";
+  g.fillStyle = rad; g.fillRect(-1, -1, 4, 4);
+  g.restore();
+  // shadow: 50% black, Gaussian sigma 26, 14 px down. The rect itself is drawn off-canvas.
+  const [wx, wy, ww, wh] = rect;
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.shadowColor = "rgba(0,0,0,0.5)"; g.shadowBlur = 52 * q; g.shadowOffsetX = 20000; g.shadowOffsetY = 14 * q;
+  g.fillStyle = "#000";
+  g.fillRect(wx * q - 20000, wy * q, ww * q, wh * q);
+  pv.bgCache.set(key, c);
+  return c;
+}
+
+function roundRect(g, x, y, w, h, r) {
+  g.beginPath();
+  if (g.roundRect) g.roundRect(x, y, w, h, r);
+  else g.rect(x, y, w, h);
+}
+
+function autoCursorSize(spriteH, baseUnit) {
+  if (spriteH <= 0 || baseUnit <= 0) return 1;
+  return Math.min(3, Math.max(1, pv.plan.auto_cursor_px / (spriteH * baseUnit)));
+}
+
+function badgeAt(i, fps) {
+  for (const s of pv.plan.badges) {
+    if (s.start <= i && i < s.end) {
+      let a = 1;
+      if (s.fade_in) a = Math.min(a, (i - s.start + 1) / (0.12 * fps));
+      if (s.fade_out) a = Math.min(a, (s.end - i) / (0.25 * fps));
+      return [s.label, Math.max(0, Math.min(1, a))];
+    }
+  }
+  return null;
+}
+
+// Key caps on a dark pill, laid out like polish.render_badge.
+function drawBadge(g, text, alpha) {
+  let label = text, count = "";
+  if (text.includes(" ×")) [label, count] = text.split(" ×");
+  const parts = label.split("+");
+  const font = '600 30px "Segoe UI Semibold", "Segoe UI", sans-serif';
+  const small = '600 26px "Segoe UI Semibold", "Segoe UI", sans-serif';
+  const pad = 14, gap = 10, capPx = 18, capH = 50;
+  g.font = font;
+  const widths = parts.map(p => Math.max(capH, g.measureText(p).width + capPx * 2));
+  g.font = small;
+  const plusW = g.measureText("+").width;
+  const countW = count ? g.measureText("×" + count).width + gap : 0;
+  const w = Math.round(pad * 2 + widths.reduce((x, y) => x + y, 0) + (parts.length - 1) * (plusW + gap * 2) + countW);
+  const h = pad * 2 + capH;
+  const x0 = Math.floor((OUT_W - w) / 2), y0 = OUT_H - 36 - h;
+  g.save();
+  g.globalAlpha = alpha;
+  g.fillStyle = "rgba(16,16,20,0.882)";
+  roundRect(g, x0, y0, w, h, h / 2 - 4); g.fill();
+  g.textBaseline = "middle";
+  let x = x0 + pad;
+  parts.forEach((p, k) => {
+    if (k) {
+      g.font = small; g.textAlign = "left"; g.fillStyle = "rgba(150,150,158,0.92)";
+      g.fillText("+", x + gap, y0 + pad + capH / 2 + 3);
+      x += plusW + gap * 2;
+    }
+    const cw = widths[k];
+    g.fillStyle = "rgba(42,42,48,0.94)"; g.strokeStyle = "rgb(74,74,82)"; g.lineWidth = 1;
+    roundRect(g, x + 0.5, y0 + pad + 0.5, cw, capH, 10); g.fill(); g.stroke();
+    g.font = font; g.textAlign = "center"; g.fillStyle = "#fff";
+    g.fillText(p, x + cw / 2, y0 + pad + capH / 2 + 4);
+    x += cw;
+  });
+  if (count) {
+    g.font = small; g.textAlign = "left"; g.fillStyle = "rgba(186,186,194,0.92)";
+    g.fillText("×" + count, x + gap, y0 + pad + capH / 2 + 3);
+  }
+  g.restore();
+}
+
+function drawWebcam(g, fx) {
+  const d = +fx.webcam_size, ring = 5, spad = 24, p = d + 2 * ring + 2 * spad, margin = 36;
+  const corner = fx.webcam_corner;
+  let bx = corner.includes("l") ? margin - 24 : OUT_W - margin - p + 24;
+  let by = corner.includes("t") ? margin - 24 : OUT_H - margin - p + 24;
+  bx = Math.max(0, Math.min(bx, OUT_W - p)); by = Math.max(0, Math.min(by, OUT_H - p));
+  const cx = bx + spad + ring + d / 2, cy = by + spad + ring + d / 2;
+  const q = canvas.width / OUT_W;
+  g.save();
+  g.shadowColor = "rgba(0,0,0,0.45)"; g.shadowBlur = 24 * q; g.shadowOffsetY = 8 * q;
+  g.fillStyle = "#fff";
+  g.beginPath(); g.arc(cx, cy, d / 2 + ring, 0, Math.PI * 2); g.fill();
+  g.restore();
+  g.save();
+  g.beginPath(); g.arc(cx, cy, d / 2, 0, Math.PI * 2); g.clip();
+  g.drawImage(camVideo, cx - d / 2, cy - d / 2, d, d);
+  g.restore();
+}
+
+function frameIndex(mediaTime) {
+  const p = pv.plan;
+  const t = mediaTime != null ? mediaTime : video.currentTime || 0;
+  return Math.max(0, Math.min(p.frames - 1, Math.floor(t * p.fps + 0.5 * (mediaTime != null) + 0.001)));
+}
+
+function drawPreview(mediaTime) {
+  const p = pv.plan;
+  if (!p || !settings || canvas.width < 2) return;
+  if (video.readyState < 2) return;
+  const fx = settings.effects;
+  const framed = !!fx.background;
+  const i = frameIndex(mediaTime);
+  const fps = p.fps;
+  const m = p.frame_mon[i];
+  const e = monitorEntry(m);
+  const [wx, wy, ww, wh] = windowRect(e, framed);
+  const z = p.cam[i * 3], cx = p.cam[i * 3 + 1], cy = p.cam[i * 3 + 2];
+  const vw = e.nw / z, vh = e.nh / z;
+  const kx = ww / vw, ky = wh / vh;
+  const left = cx - vw / 2, top = cy - vh / 2;
+  const q = canvas.width / OUT_W;
+  const g = ctx;
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.globalAlpha = 1; g.globalCompositeOperation = "source-over";
+  if (framed) g.drawImage(background(fx.background_style, [wx, wy, ww, wh]), 0, 0);
+  else { g.fillStyle = "#000"; g.fillRect(0, 0, canvas.width, canvas.height); }
+  g.setTransform(q, 0, 0, q, 0, 0);
+  g.imageSmoothingEnabled = true; g.imageSmoothingQuality = "high";
+
+  g.save();
+  if (framed) roundRect(g, wx, wy, ww, wh, p.radius); else { g.beginPath(); g.rect(wx, wy, ww, wh); }
+  g.clip();
+  g.drawImage(video, left, top, vw, vh, wx, wy, ww, wh);
+  const unit = (e.s || 1) * (ww / e.nw) * Math.sqrt(z);
+  const toOut = (px, py) => [wx + (px - left) * kx, wy + (py - top) * ky];
+
+  const rings = fx.click_rings ? p.clicks : [];
+  for (const [f, rx, ry] of rings) {
+    const pr = (i - f) / (p.ring_s * fps);
+    if (!(pr >= 0 && pr < 1)) continue;
+    const [ox, oy] = toOut(rx, ry);
+    const ease = 1 - (1 - pr) ** 3;
+    const rad = (8 + 30 * ease) * unit * 1.2;
+    g.beginPath(); g.arc(ox, oy, rad, 0, Math.PI * 2);
+    g.globalAlpha = 0.22 * (1 - pr); g.fillStyle = "rgb(251,191,36)"; g.fill();
+    g.globalAlpha = 0.9 * (1 - pr); g.strokeStyle = "rgb(251,191,36)";
+    g.lineWidth = Math.max(2, Math.round(3 * unit)); g.stroke();
+  }
+  g.globalAlpha = 1;
+
+  const key = p.cursor[i * 4 + 2], alpha = p.cursor[i * 4 + 3];
+  if (key >= 0 && alpha > 0.01) {
+    const sk = pv.sprites[key] ? String(key) : "0";
+    const sp = pv.sprites[sk], im = pv.images[sk];
+    if (sp && im && im.img.complete) {
+      let press = 1;
+      for (const [f] of rings) {
+        const dtp = (i - f) / fps;
+        if (dtp >= 0 && dtp < 0.3) press = Math.min(press, dtp > 0.08 ? 0.82 + 0.18 * (dtp / 0.3) : 0.82);
+      }
+      let size = +fx.cursor_size;
+      if (size <= 0) size = autoCursorSize(sp.h, unit / Math.sqrt(z));
+      const sc = Math.max(0.25, Math.round(unit * size * press * 16) / 16);
+      const [ox, oy] = toOut(p.cursor[i * 4], p.cursor[i * 4 + 1]);
+      const dx = Math.round(ox - sp.hx * sc), dy = Math.round(oy - sp.hy * sc);
+      g.globalAlpha = alpha;
+      g.drawImage(im.img, dx, dy, sp.w * sc, sp.h * sc);
+      if (im.inv && im.inv.complete) {
+        g.globalCompositeOperation = "difference";
+        g.drawImage(im.inv, dx, dy, sp.w * sc, sp.h * sc);
+        g.globalCompositeOperation = "source-over";
+      }
+      g.globalAlpha = 1;
+    }
+  }
+  g.restore();
+
+  if (camVideo.getAttribute("src") && camVideo.readyState >= 2 && p.webcam_ok[i]) drawWebcam(g, fx);
+  if (fx.show_keys) {
+    const b = badgeAt(i, fps);
+    if (b) drawBadge(g, b[0], b[1]);
+  }
+}
+
+// Redraw on every decoded frame while playing, and after seeks.
+function onVideoFrame(now, meta) {
+  if (pv.plan) {
+    syncCam();
+    drawPreview(meta && meta.mediaTime);
+  }
+  video.requestVideoFrameCallback(onVideoFrame);
+}
+if ("requestVideoFrameCallback" in HTMLVideoElement.prototype) video.requestVideoFrameCallback(onVideoFrame);
+else video.addEventListener("timeupdate", () => drawPreview());
+video.addEventListener("seeked", () => { syncCam(true); drawPreview(); });
+video.addEventListener("loadeddata", () => drawPreview());
+camVideo.addEventListener("seeked", () => { if (video.paused) drawPreview(); });
+
+function syncCam(force) {
+  if (!camVideo.getAttribute("src") || camVideo.readyState < 1) return;
+  if (force || Math.abs(camVideo.currentTime - video.currentTime) > 0.12) camVideo.currentTime = video.currentTime;
+  if (video.paused && !camVideo.paused) camVideo.pause();
+  else if (!video.paused && camVideo.paused) camVideo.play().catch(() => {});
 }
 
 function drawTrim() {
@@ -557,6 +871,7 @@ video.addEventListener("timeupdate", () => {
   drawHead();
 });
 video.addEventListener("click", togglePlay);
+canvas.addEventListener("click", togglePlay);
 $("#play").addEventListener("click", togglePlay);
 $("#big-play").addEventListener("click", togglePlay);
 $("#export").addEventListener("click", () => { video.pause(); api.export(trim.start, trim.end); });

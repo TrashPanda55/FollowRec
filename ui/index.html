@@ -102,7 +102,7 @@
 
       <section class="group" aria-labelledby="h-effects" id="effects-home">
         <div class="card effects" id="effects">
-          <h2 id="h-effects" class="card-title">Effects <span class="card-note">applied when the video is saved</span></h2>
+          <h2 id="h-effects" class="card-title">Effects <span class="card-note">previewed live, applied when saved</span></h2>
           <div class="row">
             <svg class="ico"><use href="#i-zoom"/></svg>
             <div class="row-text"><span class="row-label" id="l-zoom">Auto zoom on clicks</span><span class="row-desc">Eases in just before each click</span></div>
@@ -123,10 +123,10 @@
           </div>
           <div class="row">
             <svg class="ico"><use href="#i-size"/></svg>
-            <div class="row-text"><label class="row-label" for="cursor-size">Cursor size</label><span class="row-desc">Pointer size in the saved video. Automatic keeps it easy to see on any monitor</span></div>
+            <div class="row-text"><label class="row-label" for="cursor-size">Cursor size</label><span class="row-desc">Automatic suits any monitor</span></div>
             <select id="cursor-size" class="select compact">
               <option value="0">Automatic</option>
-              <option value="1">Default (as on screen)</option>
+              <option value="1">Default (1×)</option>
               <option value="1.25">1.25×</option>
               <option value="1.5">1.5×</option>
               <option value="1.75">1.75×</option>
@@ -260,7 +260,7 @@
         </div>
       </header>
       <div class="player">
-        <div class="stage" id="stage"><video id="video" preload="auto" playsinline disablepictureinpicture></video></div>
+        <div class="stage" id="stage"><video id="video" preload="auto" playsinline disablepictureinpicture muted></video><canvas id="canvas" aria-hidden="true"></canvas><video id="cam-video" preload="auto" playsinline disablepictureinpicture muted aria-hidden="true"></video></div>
         <button class="big-play" id="big-play" type="button" aria-label="Play"><svg class="ico"><use href="#i-play"/></svg></button>
       </div>
       <div class="transport">
@@ -277,7 +277,7 @@
         </div>
         <span class="time num" id="t-len">0:00.0</span>
       </div>
-      <p class="hint">Drag the handles to trim. <kbd>I</kbd> and <kbd>O</kbd> set the start and end at the playhead, <kbd>Space</kbd> plays. The background updates as you pick; zoom, cursor and click effects are added when you save.</p>
+      <p class="hint">Drag the handles to trim. <kbd>I</kbd> and <kbd>O</kbd> set the start and end at the playhead, <kbd>Space</kbd> plays. Effects preview live.</p>
     </div>
     <aside class="review-side">
       <div id="effects-review"></div>
