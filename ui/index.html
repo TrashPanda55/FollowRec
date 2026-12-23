@@ -31,6 +31,7 @@
   <symbol id="i-start" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="3.5"/></symbol>
   <symbol id="i-stop" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><rect x="9" y="9" width="6" height="6" rx="1"/></symbol>
   <symbol id="i-update" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.4-5.7M20 4v4.5h-4.5"/><path d="M12 8v5l3 2"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="11" height="11" rx="2.5"/><path d="M15.5 8.5V6.5a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h2"/></symbol>
   <symbol id="i-export" viewBox="0 0 24 24"><path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M5 19.5h14"/></symbol>
 </svg>
 
@@ -242,6 +243,7 @@
       </div>
       <button class="btn" id="open-folder" type="button"><svg class="ico"><use href="#i-folder"/></svg>Open folder</button>
       <button class="btn" id="play-last" type="button" disabled><svg class="ico"><use href="#i-play"/></svg>Play last</button>
+      <button class="btn" id="copy-last" type="button" disabled><svg class="ico"><use href="#i-copy"/></svg>Copy last</button>
     </footer>
   </main>
 
@@ -278,6 +280,7 @@
       <div id="effects-review"></div>
       <div class="review-actions">
         <button class="btn primary" id="export" type="button"><svg class="ico"><use href="#i-export"/></svg>Save video</button>
+        <button class="btn" id="export-copy" type="button" title="Saves the video, then copies it so you can paste it into a chat, an email or a folder"><svg class="ico"><use href="#i-copy"/></svg>Save and copy</button>
         <button class="btn ghost" id="discard" type="button">Discard</button>
       </div>
     </aside>

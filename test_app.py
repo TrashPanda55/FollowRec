@@ -67,3 +67,32 @@ def test_unblock_bundle_removes_the_download_mark(tmp_path):
 
 def test_unblock_bundle_does_nothing_from_source():
     assert app.unblock_bundle() == 0
+
+
+class FakeCtrl:
+    def __init__(self, last):
+        self.last_path, self.toasts = last, []
+
+    def toast(self, text, kind="info", action=None):
+        self.toasts.append((kind, text))
+
+
+def test_copy_last_copies_the_last_video(tmp_path, monkeypatch):
+    video = tmp_path / "FollowRec_1.mp4"
+    video.write_bytes(b"mp4")
+    copied = []
+    monkeypatch.setattr(app, "copy_files_to_clipboard", lambda paths: copied.extend(paths) or True)
+    c = FakeCtrl(video)
+    app.Api(c).copy_last()
+    assert copied == [video] and c.toasts[0][0] == "success"
+
+
+def test_copy_last_without_a_video_or_clipboard_says_so(tmp_path, monkeypatch):
+    monkeypatch.setattr(app, "copy_files_to_clipboard", lambda paths: False)
+    c = FakeCtrl(None)
+    app.Api(c).copy_last()
+    video = tmp_path / "FollowRec_1.mp4"
+    video.write_bytes(b"mp4")
+    c.last_path = video
+    app.Api(c).copy_last()
+    assert [k for k, _ in c.toasts] == ["info", "error"]

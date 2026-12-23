@@ -316,7 +316,7 @@ output { color: var(--muted); min-width: 34px; text-align: right; font-size: 12p
 .btn:disabled { opacity: 0.45; }
 
 .foot {
-  display: grid; grid-template-columns: 1fr 1fr; gap: 10px;
+  display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px;
   padding: 10px 14px 14px; border-top: 1px solid oklch(1 0 0 / 0.06);
 }
 .save-to { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--muted); }
@@ -334,7 +334,7 @@ output { color: var(--muted); min-width: 34px; text-align: right; font-size: 12p
   .cols { column-count: 2; column-gap: 18px; }
   .cols > .group { break-inside: avoid; display: flow-root; }
   .cols > .group:first-child { margin-top: 14px; }
-  #view-main > .foot { grid-template-columns: 1fr auto auto; align-items: center; }
+  #view-main > .foot { grid-template-columns: 1fr auto auto auto; align-items: center; }
   #view-main > .foot .save-to { grid-column: auto; }
 }
 

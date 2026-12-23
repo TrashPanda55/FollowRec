@@ -84,8 +84,10 @@ and webcam bubble are drawn over the raw capture with the same plans the export 
 After you stop, the review screen plays the capture with your effects. Drag the handles on the timeline,
 or press **I** and **O** to set the start and end at the playhead. **Space** plays. The
 timeline shows which monitor was recorded and a tick for every click. **Save video**
-renders the polished MP4 (roughly twice real time on the test laptop); **Discard** throws
-the recording away after asking.
+renders the polished MP4 (roughly twice real time on the test laptop); **Save and copy**
+does the same, then puts the file on the clipboard so you can paste it straight into a chat,
+an email or a folder. **Discard** throws the recording away after asking. **Copy last** on
+the main screen copies the most recent video again.
 
 Closing the window while recording or reviewing saves the whole recording first. Only one
 window runs at a time; launching it again brings the open window to the front.

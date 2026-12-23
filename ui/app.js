@@ -223,6 +223,7 @@ function wireSettings() {
   });
   $("#open-folder").addEventListener("click", () => api.open_folder());
   $("#play-last").addEventListener("click", () => api.play_last());
+  $("#copy-last").addEventListener("click", () => api.copy_last());
   $("#rec").addEventListener("click", () => api.toggle());
   $("#up-install").addEventListener("click", () => api.install_update());
   $("#up-later").addEventListener("click", () => api.dismiss_update());
@@ -335,6 +336,8 @@ function render(s) {
   $$("[data-lock-recording]").forEach(el => { el.disabled = locked; });
   $("#play-last").disabled = !s.last;
   $("#play-last").title = s.last ? `Play ${s.last}` : "No recording yet";
+  $("#copy-last").disabled = !s.last;
+  $("#copy-last").title = s.last ? `Copy ${s.last} to paste into a chat, an email or a folder` : "No recording yet";
   renderUpdate(s.update);
   (s.toasts || []).forEach(toast);
   if (prev.state !== s.state && s.state === "ready" && prev.state === "rendering") $("#rec").focus({ preventScroll: true });
@@ -892,6 +895,7 @@ canvas.addEventListener("click", togglePlay);
 $("#play").addEventListener("click", togglePlay);
 $("#big-play").addEventListener("click", togglePlay);
 $("#export").addEventListener("click", () => { video.pause(); api.export(trim.start, trim.end); });
+$("#export-copy").addEventListener("click", () => { video.pause(); api.export(trim.start, trim.end, true); });
 $("#discard").addEventListener("click", () => {
   if (confirm("Discard this recording? It won't be saved.")) { video.pause(); api.discard(); }
 });
@@ -971,7 +975,7 @@ function makeMock(state) {
     pause_hotkeys: async () => {}, toggle_mute: async () => {},
     check_updates: async () => { upd.state = "current"; upd.show = false; }, install_update: async () => { upd.state = "downloading"; upd.progress = 0; },
     dismiss_update: async () => { upd.show = false; }, skip_update: async () => { upd.show = false; }, open_release: async () => {},
-    toggle: async () => {}, export: async () => {}, discard: async () => {}, cancel_render: async () => {},
+    toggle: async () => {}, export: async () => {}, copy_last: async () => {}, discard: async () => {}, cancel_render: async () => {},
     open_folder: async () => {}, play_last: async () => {}, show_last: async () => {}, choose_folder: async () => ({ settings: s }),
   };
 }

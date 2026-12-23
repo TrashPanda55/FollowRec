@@ -732,7 +732,7 @@ class Controller:
         self.toast(text)
         self.update_tray()
 
-    def start_render(self, sess: Path, start: float, end: float | None) -> None:
+    def start_render(self, sess: Path, start: float, end: float | None, copy: bool = False) -> None:
         stamp = sess.name
         out = self.out_dir / f"FollowRec_{stamp}.mp4"
         n = 2
@@ -747,9 +747,9 @@ class Controller:
             self.render_cancel.clear()
             self.render_info = {"progress": 0.0, "started": time.monotonic(), "file": out.name}
         self.update_tray()
-        threading.Thread(target=self._render, args=(sess, out, effects, start, end), daemon=True).start()
+        threading.Thread(target=self._render, args=(sess, out, effects, start, end, copy), daemon=True).start()
 
-    def _render(self, sess, out, effects, start, end) -> None:
+    def _render(self, sess, out, effects, start, end, copy=False) -> None:
         def progress(frac):
             with self.lock:
                 if self.render_info:
@@ -760,7 +760,14 @@ class Controller:
             if path:
                 with self.lock:
                     self.last_path = path
-                self.toast(f"Saved {path.name}", "success", action="show")
+                if not copy:
+                    self.toast(f"Saved {path.name}", "success", action="show")
+                elif copy_files_to_clipboard([path]):
+                    self.toast(f"Saved and copied {path.name}. Paste it into a chat, an email or a folder.",
+                               "success", action="show")
+                else:
+                    self.toast(f"Saved {path.name}, but couldn't copy it: another app is using the "
+                               "clipboard. Try Copy last.", "error")
                 if self.settings.data["open_after_save"] and not self.close_after:
                     import subprocess
                     subprocess.Popen(["explorer", "/select,", str(path)])
@@ -1013,7 +1020,7 @@ class Api:
             c.update_tray()
         return {"ok": True, "settings": c.settings.data}
 
-    def export(self, start: float, end: float) -> None:
+    def export(self, start: float, end: float, copy: bool = False) -> None:
         c = self._c
         with c.lock:
             if c.state != "review" or not c.review:
@@ -1021,7 +1028,7 @@ class Api:
             sess, dur = c.review["session"], c.review["duration"]
         start = max(0.0, float(start))
         end = float(end)
-        c.start_render(sess, start, None if end >= dur - 0.02 else end)
+        c.start_render(sess, start, None if end >= dur - 0.02 else end, bool(copy))
         c.show_window()
 
     def preview(self, with_sprites: bool = False) -> dict | None:
@@ -1072,6 +1079,15 @@ class Api:
             subprocess.Popen(["explorer", "/select,", str(p)])
         else:
             self.open_folder()
+
+    def copy_last(self) -> None:
+        p = self._c.last_path
+        if not (p and p.exists()):
+            self._c.toast("There's no saved video to copy yet.")
+        elif copy_files_to_clipboard([p]):
+            self._c.toast(f"Copied {p.name}. Paste it into a chat, an email or a folder.", "success")
+        else:
+            self._c.toast("Couldn't copy the video: another app is using the clipboard. Try again.", "error")
 
     def play_last(self) -> None:
         p = self._c.last_path
@@ -1173,6 +1189,55 @@ def bring_to_front() -> None:
         if owner.value == pid:
             fr._user32.ShowWindow(h, 3)  # SW_SHOWMAXIMIZED
             fr._user32.SetForegroundWindow(h)
+
+
+def copy_files_to_clipboard(paths: list[Path]) -> bool:
+    """Put files on the clipboard the way File Explorer's Copy does (CF_HDROP), so they paste
+    into Teams, Outlook, chat apps or a folder as the file itself. True if it worked."""
+    import struct
+    from ctypes import wintypes as wt
+
+    u32 = ctypes.WinDLL("user32", use_last_error=True)
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.GlobalAlloc.argtypes, k32.GlobalAlloc.restype = [wt.UINT, ctypes.c_size_t], wt.HGLOBAL
+    k32.GlobalLock.argtypes, k32.GlobalLock.restype = [wt.HGLOBAL], ctypes.c_void_p
+    k32.GlobalUnlock.argtypes = [wt.HGLOBAL]
+    k32.GlobalFree.argtypes = [wt.HGLOBAL]
+    u32.OpenClipboard.argtypes = [wt.HWND]
+    u32.SetClipboardData.argtypes, u32.SetClipboardData.restype = [wt.UINT, wt.HANDLE], wt.HANDLE
+    u32.RegisterClipboardFormatW.argtypes, u32.RegisterClipboardFormatW.restype = [wt.LPCWSTR], wt.UINT
+
+    def global_bytes(data: bytes):
+        h = k32.GlobalAlloc(0x0042, len(data))  # GMEM_MOVEABLE | GMEM_ZEROINIT
+        if not h:
+            return None
+        ctypes.memmove(k32.GlobalLock(h), data, len(data))
+        k32.GlobalUnlock(h)
+        return h
+
+    names = "".join(str(Path(p).resolve()) + "\0" for p in paths) + "\0"
+    # DROPFILES: offset of the name list, drop point (unused), fNC, fWide = wide-char names
+    drop = struct.pack("<IiiII", 20, 0, 0, 0, 1) + names.encode("utf-16-le")
+    effect = struct.pack("<I", 1)  # DROPEFFECT_COPY: pasting in a folder copies, not moves
+
+    for _ in range(10):  # another app may hold the clipboard for a moment
+        if u32.OpenClipboard(None):
+            break
+        time.sleep(0.05)
+    else:
+        return False
+    try:
+        u32.EmptyClipboard()
+        ok = False
+        for fmt, data in ((15, drop), (u32.RegisterClipboardFormatW("Preferred DropEffect"), effect)):
+            h = global_bytes(data)
+            if h and u32.SetClipboardData(fmt, h):
+                ok = ok or fmt == 15  # CF_HDROP; the clipboard owns the memory now
+            elif h:
+                k32.GlobalFree(h)
+        return ok
+    finally:
+        u32.CloseClipboard()
 
 
 def already_running() -> bool:
